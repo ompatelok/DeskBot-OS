@@ -1,4 +1,4 @@
-﻿package com.deskbot.os.data
+package com.deskbot.os.data
 
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
@@ -14,11 +14,23 @@ interface FilterDao {
     @Query("SELECT * FROM selected_conversations WHERE appPackage = :pkg AND isEnabled = 1")
     fun getSelectedConversations(pkg: String): Flow<List<SelectedConversation>>
 
+    @Query("SELECT * FROM selected_conversations WHERE appPackage IN (:packages) AND isEnabled = 1")
+    suspend fun getActiveConversationsSync(packages: List<String>): List<SelectedConversation>
+
+    @Query("SELECT * FROM selected_conversations WHERE appPackage IN (:packages) ORDER BY conversationTitle ASC")
+    fun getAllConversationsForPackages(packages: List<String>): Flow<List<SelectedConversation>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSelectedConversation(conv: SelectedConversation)
 
     @Delete
     suspend fun deleteSelectedConversation(conv: SelectedConversation)
+
+    @Query("UPDATE selected_conversations SET customNickname = :nickname WHERE id = :id")
+    suspend fun updateNickname(id: Long, nickname: String?)
+
+    @Query("UPDATE selected_conversations SET isEnabled = :isEnabled WHERE id = :id")
+    suspend fun updateEnabled(id: Long, isEnabled: Boolean)
 
     @Query("SELECT * FROM discovered_conversations ORDER BY lastSeenTimestamp DESC")
     fun getDiscoveredConversations(): Flow<List<DiscoveredConversation>>

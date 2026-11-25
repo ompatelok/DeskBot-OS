@@ -74,6 +74,9 @@ import com.deskbot.os.work.AppBudgetTrackingWorker
 import com.deskbot.os.work.DailySummaryWorker
 import com.deskbot.os.work.DataRetentionWorker
 import com.deskbot.os.work.PurgeDiscoveredWorker
+import com.deskbot.os.ui.DeskTimetableManagerCard
+import com.deskbot.os.ui.WhatsAppNicknameManagerModal
+import com.deskbot.os.util.AsciiSanitizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -157,6 +160,29 @@ fun savePersistedTasks(context: Context, tasks: List<DeskTask>) {
             .putString("tasks_json", array.toString())
             .apply()
     } catch (_: Exception) {}
+}
+
+/**
+ * Builds JSON payload strictly adhering to ESP8266 DeskBot v4.5 firmware contract:
+ * - Topic: deskbot/tasks/sync
+ * - Max tasks: 6 (MAX_TASKS = 6)
+ * - title: max 23 ASCII chars
+ * - category: max 7 ASCII chars
+ * - done: boolean
+ */
+fun buildTasksMqttPayload(tasks: List<DeskTask>): String {
+    val root = JSONObject()
+    val array = JSONArray()
+    tasks.take(6).forEach { t ->
+        val obj = JSONObject().apply {
+            put("title", AsciiSanitizer.sanitizeTaskTitle(t.title))
+            put("category", AsciiSanitizer.sanitizeTaskCategory(t.category))
+            put("done", t.isCompleted)
+        }
+        array.put(obj)
+    }
+    root.put("tasks", array)
+    return root.toString()
 }
 
 class MainActivity : ComponentActivity() {
@@ -477,24 +503,35 @@ fun DashboardScreen(
     val syncTasksToDeskBot: () -> Unit = {
         savePersistedTasks(context, tasks)
         coroutineScope.launch(Dispatchers.IO) {
-            val jsonArray = JSONArray()
-            tasks.forEach { t ->
-                val obj = JSONObject().apply {
-                    put("id", t.id)
-                    put("title", t.title)
-                    put("category", t.category)
-                    put("deadline", t.deadlineEpochMs)
-                    put("done", t.isCompleted)
-                }
-                jsonArray.put(obj)
-            }
-            val syncPayload = JSONObject().apply {
-                put("action", "sync_tasks")
-                put("tasks", jsonArray)
-            }.toString()
+            val syncPayload = buildTasksMqttPayload(tasks)
             mqttManager.publishTaskSync(syncPayload)
         }
     }
+
+    val timetableEvents = remember {
+        mutableStateListOf<DeskTimetableEvent>().apply {
+            addAll(TimetableSyncManager.loadPersistedTimetable(context))
+        }
+    }
+
+    val syncTimetableToDeskBot: () -> Unit = {
+        TimetableSyncManager.savePersistedTimetable(context, timetableEvents)
+        coroutineScope.launch(Dispatchers.IO) {
+            val payload = TimetableSyncManager.buildMqttPayload(timetableEvents, clear = false)
+            mqttManager.publishTimetableSync(payload)
+        }
+    }
+
+    val clearTimetableOnDeskBot: () -> Unit = {
+        timetableEvents.clear()
+        TimetableSyncManager.savePersistedTimetable(context, timetableEvents)
+        coroutineScope.launch(Dispatchers.IO) {
+            val payload = TimetableSyncManager.buildMqttPayload(emptyList(), clear = true)
+            mqttManager.publishTimetableSync(payload)
+        }
+    }
+
+    var showNicknameManagerModal by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -549,6 +586,46 @@ fun DashboardScreen(
             onDeleteTask = { task ->
                 tasks.removeAll { it.id == task.id }
                 syncTasksToDeskBot()
+            },
+            onSyncTasks = {
+                syncTasksToDeskBot()
+                Toast.makeText(context, "Synced tasks to DeskBot OLED (Max 6)", Toast.LENGTH_SHORT).show()
+            }
+        )
+
+        DeskTimetableManagerCard(
+            events = timetableEvents,
+            onSaveEvent = { ev ->
+                val index = timetableEvents.indexOfFirst { it.id == ev.id }
+                if (index != -1) {
+                    timetableEvents[index] = ev
+                } else {
+                    if (timetableEvents.size < 10) {
+                        timetableEvents.add(ev)
+                    } else {
+                        Toast.makeText(context, "Max 10 scheduled events on DeskBot", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                syncTimetableToDeskBot()
+            },
+            onToggleEvent = { ev, enabled ->
+                val index = timetableEvents.indexOfFirst { it.id == ev.id }
+                if (index != -1) {
+                    timetableEvents[index] = ev.copy(isEnabled = enabled)
+                    syncTimetableToDeskBot()
+                }
+            },
+            onDeleteEvent = { ev ->
+                timetableEvents.removeAll { it.id == ev.id }
+                syncTimetableToDeskBot()
+            },
+            onSyncAll = {
+                syncTimetableToDeskBot()
+                Toast.makeText(context, "Timetable synced to DeskBot OLED", Toast.LENGTH_SHORT).show()
+            },
+            onClearAll = {
+                clearTimetableOnDeskBot()
+                Toast.makeText(context, "Timetable cleared on DeskBot", Toast.LENGTH_SHORT).show()
             }
         )
 
@@ -556,14 +633,77 @@ fun DashboardScreen(
 
         NotificationBridgeCard(
             context = context,
+            database = database,
+            onOpenManager = { showNicknameManagerModal = true },
             onSendTestNotification = {
-                val testPayload = "{\"source\":\"WhatsApp\",\"sender\":\"DeskBot\",\"msg\":\"Take a gentle stretch!\"}"
-                mqttManager.publishNotification(testPayload)
-                Toast.makeText(context, "Test Alert dispatched to OLED", Toast.LENGTH_SHORT).show()
+                mqttManager.publishLiveNotification(
+                    source = "WhatsApp",
+                    sender = "DeskBot",
+                    msg = "Take a gentle stretch!",
+                    ts = System.currentTimeMillis() / 1000L
+                )
+                Toast.makeText(context, "Live QoS 0 Test Alert dispatched to OLED", Toast.LENGTH_SHORT).show()
             }
         )
 
         Spacer(modifier = Modifier.height(20.dp))
+    }
+
+    if (showNicknameManagerModal) {
+        val selectedRules by database.filterDao()
+            .getAllConversationsForPackages(listOf("com.whatsapp", "com.whatsapp.w4b"))
+            .collectAsState(initial = emptyList())
+        val discoveredChats by database.filterDao()
+            .getDiscoveredConversations()
+            .collectAsState(initial = emptyList())
+
+        WhatsAppNicknameManagerModal(
+            selectedRules = selectedRules,
+            discoveredChats = discoveredChats,
+            onDismiss = { showNicknameManagerModal = false },
+            onSaveRule = { title, nickname, isRegex ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    database.filterDao().upsertSelectedConversation(
+                        SelectedConversation(
+                            appPackage = "com.whatsapp",
+                            conversationTitle = title,
+                            customNickname = nickname,
+                            matchType = if (isRegex) "regex" else "exact",
+                            isEnabled = true
+                        )
+                    )
+                }
+            },
+            onToggleRule = { ruleId, isEnabled ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    database.filterDao().updateEnabled(ruleId, isEnabled)
+                }
+            },
+            onUpdateNickname = { ruleId, newNickname ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    database.filterDao().updateNickname(ruleId, newNickname)
+                }
+            },
+            onDeleteRule = { rule ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    database.filterDao().deleteSelectedConversation(rule)
+                }
+            },
+            onClearDiscovered = { chatTitle ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    database.filterDao().removeDiscovered(chatTitle)
+                }
+            },
+            onSendTestAlert = {
+                mqttManager.publishLiveNotification(
+                    source = "WhatsApp",
+                    sender = "DeskBot",
+                    msg = "Live bridge test OK!",
+                    ts = System.currentTimeMillis() / 1000L
+                )
+                Toast.makeText(context, "Test Alert dispatched (QoS 0)", Toast.LENGTH_SHORT).show()
+            }
+        )
     }
 }
 
@@ -1525,7 +1665,8 @@ fun DeskTasksManagerCard(
     tasks: List<DeskTask>,
     onToggleTask: (DeskTask, Boolean) -> Unit,
     onSaveTask: (DeskTask) -> Unit,
-    onDeleteTask: (DeskTask) -> Unit
+    onDeleteTask: (DeskTask) -> Unit,
+    onSyncTasks: (() -> Unit)? = null
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
     var taskToEdit by remember { mutableStateOf<DeskTask?>(null) }
@@ -1660,6 +1801,23 @@ fun DeskTasksManagerCard(
                             }
                         }
                     }
+                }
+            }
+
+            if (onSyncTasks != null && tasks.isNotEmpty()) {
+                Button(
+                    onClick = onSyncTasks,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "SYNC TASKS TO DESKBOT (MAX 6)",
+                        color = Color.Black,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -1843,9 +2001,19 @@ fun CompactMetricsBar(logs: List<PostureEntity>) {
 @Composable
 fun NotificationBridgeCard(
     context: Context,
+    database: DeskBotDatabase,
+    onOpenManager: () -> Unit,
     onSendTestNotification: () -> Unit
 ) {
     val isPermissionGranted = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    val selectedRules by database.filterDao()
+        .getAllConversationsForPackages(listOf("com.whatsapp", "com.whatsapp.w4b"))
+        .collectAsState(initial = emptyList())
+    val discoveredChats by database.filterDao()
+        .getDiscoveredConversations()
+        .collectAsState(initial = emptyList())
+
+    val activeCount = selectedRules.count { it.isEnabled }
 
     Box(
         modifier = Modifier
@@ -1855,7 +2023,7 @@ fun NotificationBridgeCard(
             .border(1.dp, BorderDark, RoundedCornerShape(14.dp))
             .padding(16.dp)
     ) {
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1863,7 +2031,7 @@ fun NotificationBridgeCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "NOTIFICATION BRIDGE",
+                        text = "WHATSAPP NOTIFICATION BRIDGE",
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
@@ -1871,7 +2039,7 @@ fun NotificationBridgeCard(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (isPermissionGranted) "STATUS: ACTIVE // FORWARDING" else "PERMISSION REQUIRED",
+                        text = if (isPermissionGranted) "STATUS: ACTIVE // LIVE DISPATCHER" else "PERMISSION REQUIRED",
                         fontSize = 9.sp,
                         fontFamily = FontFamily.Monospace,
                         color = if (isPermissionGranted) NeonGreen else CoralRed
@@ -1899,20 +2067,119 @@ fun NotificationBridgeCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            // Allowlist status summary chips
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF1B202A))
+                        .border(1.dp, if (activeCount > 0) NeonGreen.copy(alpha = 0.4f) else BorderDark, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "$activeCount ALLOWED CHATS",
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = if (activeCount > 0) NeonGreen else TextMuted
+                    )
+                }
 
-            if (BuildConfig.DEBUG) {
-                Button(
-                    onClick = onSendTestNotification,
+                if (discoveredChats.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(AmberWarn.copy(alpha = 0.15f))
+                            .border(1.dp, AmberWarn.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                            .clickable { onOpenManager() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "+${discoveredChats.size} DISCOVERED",
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = AmberWarn
+                        )
+                    }
+                }
+            }
+
+            // Quick display of active custom nicknames
+            val rulesWithNicknames = selectedRules.filter { it.isEnabled && !it.customNickname.isNullOrBlank() }
+            if (rulesWithNicknames.isNotEmpty()) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B202A)),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "NICKNAMES:",
+                        fontSize = 8.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = TextMuted
+                    )
+                    rulesWithNicknames.take(3).forEach { r ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(CyanAccent.copy(alpha = 0.15f))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = r.customNickname!!,
+                                fontSize = 8.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = CyanAccent
+                            )
+                        }
+                    }
+                    if (rulesWithNicknames.size > 3) {
+                        Text(
+                            text = "+${rulesWithNicknames.size - 3}",
+                            fontSize = 8.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = TextMuted
+                        )
+                    }
+                }
+            }
+
+            // Action Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onOpenManager,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = CyanAccent),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "MANAGE NICKNAMES",
+                        color = Color.Black,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onSendTestNotification,
+                    modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(8.dp),
                     border = androidx.compose.foundation.BorderStroke(1.dp, CyanAccent.copy(alpha = 0.5f))
                 ) {
                     Text(
-                        text = "> SEND TEST NOTIFICATION TO OLED",
+                        text = "> TEST ALERT (QoS 0)",
                         color = CyanAccent,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
                     )
@@ -2418,7 +2685,12 @@ fun UnifiedConfigScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(chat.conversationTitle, color = NeonGreen, fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                        Text("RULE: ${chat.matchType.uppercase()}", color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("RULE: ${chat.matchType.uppercase()}", color = TextMuted, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+                            if (!chat.customNickname.isNullOrBlank()) {
+                                Text("[NICKNAME: ${chat.customNickname}]", color = CyanAccent, fontSize = 9.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                     IconButton(onClick = { scope.launch { filterDao.deleteSelectedConversation(chat) } }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CoralRed)
@@ -2442,20 +2714,46 @@ fun UnifiedConfigScreen(
     }
 
     if (showPickerModal) {
-        WhatsAppAllowlistModal(
+        val allConversations by filterDao.getAllConversationsForPackages(listOf("com.whatsapp", "com.whatsapp.w4b")).collectAsState(initial = emptyList())
+        val discoveredChats by filterDao.getDiscoveredConversations().collectAsState(initial = emptyList())
+
+        WhatsAppNicknameManagerModal(
+            selectedRules = allConversations,
+            discoveredChats = discoveredChats,
             onDismiss = { showPickerModal = false },
-            onSaveRule = { pattern, isRegex ->
+            onSaveRule = { title, nickname, isRegex ->
                 scope.launch {
                     filterDao.upsertSelectedConversation(
                         SelectedConversation(
                             appPackage = "com.whatsapp",
-                            conversationTitle = pattern,
+                            conversationTitle = title,
+                            customNickname = nickname,
                             matchType = if (isRegex) "regex" else "exact",
                             isEnabled = true
                         )
                     )
-                    showPickerModal = false
                 }
+            },
+            onToggleRule = { ruleId, isEnabled ->
+                scope.launch { filterDao.updateEnabled(ruleId, isEnabled) }
+            },
+            onUpdateNickname = { ruleId, newNickname ->
+                scope.launch { filterDao.updateNickname(ruleId, newNickname) }
+            },
+            onDeleteRule = { rule ->
+                scope.launch { filterDao.deleteSelectedConversation(rule) }
+            },
+            onClearDiscovered = { chatTitle ->
+                scope.launch { filterDao.removeDiscovered(chatTitle) }
+            },
+            onSendTestAlert = {
+                MqttManager.getInstance(context).publishLiveNotification(
+                    source = "WhatsApp",
+                    sender = "DeskBot",
+                    msg = "Live bridge test OK!",
+                    ts = System.currentTimeMillis() / 1000L
+                )
+                Toast.makeText(context, "Test Alert dispatched (QoS 0)", Toast.LENGTH_SHORT).show()
             }
         )
     }

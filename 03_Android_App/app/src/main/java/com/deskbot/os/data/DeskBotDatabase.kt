@@ -17,7 +17,7 @@ import androidx.room.RoomDatabase
         WaterReminderEvent::class,
         AppLimitBreakEvent::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class DeskBotDatabase : RoomDatabase() {

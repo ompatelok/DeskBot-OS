@@ -83,6 +83,11 @@ class MqttManager private constructor(context: Context) {
     private var candidateHoldCycles: Int = 0
     private var lastLoggedRawState: ConnectionState? = null
 
+    // Live Anti-Backlog tracking to prevent spamming and eliminate backlog queues
+    private var lastLiveNotifDispatchTime = 0L
+    private var lastLiveNotifSender = ""
+    private var lastLiveNotifMsg = ""
+
     companion object {
         private const val TAG = "DeskBotMqtt"
         private const val IOT_ENDPOINT = "a21v06g95kktaa-ats.iot.us-east-1.amazonaws.com"
@@ -95,6 +100,7 @@ class MqttManager private constructor(context: Context) {
         const val TOPIC_INTERVAL_SETTINGS = "deskbot/settings/intervals"
         const val TOPIC_DEVICE_CMD = "deskbot/device/cmd"
         const val TOPIC_TASKS_SYNC = "deskbot/tasks/sync"
+        const val TOPIC_TIMETABLE_SYNC = "deskbot/timetable/sync"
         const val TOPIC_WATER_ACK = "deskbot/device/water_ack"
         const val TOPIC_TOUCH_WATER_ACK = "deskbot/touch/water_ack"
 
@@ -382,6 +388,64 @@ class MqttManager private constructor(context: Context) {
 
     fun publishNotification(payload: String) {
         enqueueOrPublish(TOPIC_NOTIF_STREAM, payload, AWSIotMqttQos.QOS1)
+    }
+
+    /**
+     * Live Anti-Backlog Dispatcher for notifications.
+     * Conforms strictly to ESP8266 DeskBot v4.5 firmware contract:
+     * - Topic: deskbot/notifications/stream
+     * - QoS: 0 (AWSIotMqttQos.QOS0)
+     * - retain: false
+     * - Anti-Backlog: If broker is not connected, drops immediately without offline queueing.
+     * - Rate-limiting: Drops dispatches within 2500ms.
+     * - Deduplication: Drops identical sender + msg within 4000ms (matching firmware NOTIF_DEDUPE_MS).
+     */
+    fun publishLiveNotification(
+        source: String,
+        sender: String,
+        msg: String,
+        ts: Long = System.currentTimeMillis() / 1000L
+    ) {
+        val now = System.currentTimeMillis()
+
+        if (!isBrokerConnected) {
+            Log.w(TAG, "[Live Anti-Backlog] Dropping notification for '$sender' (Broker not connected)")
+            return
+        }
+
+        if (now - lastLiveNotifDispatchTime < 2500L) {
+            Log.w(TAG, "[Live Anti-Backlog] Rate-limiting notification for '$sender' (Dispatched too recently)")
+            return
+        }
+
+        if (now - lastLiveNotifDispatchTime < 4000L && sender == lastLiveNotifSender && msg == lastLiveNotifMsg) {
+            Log.d(TAG, "[Live Anti-Backlog] Dropping duplicate notification for '$sender'")
+            return
+        }
+
+        lastLiveNotifDispatchTime = now
+        lastLiveNotifSender = sender
+        lastLiveNotifMsg = msg
+
+        val payload = JSONObject().apply {
+            put("source", com.deskbot.os.util.AsciiSanitizer.sanitize(source, 11, "WhatsApp"))
+            put("sender", com.deskbot.os.util.AsciiSanitizer.sanitizeSender(sender))
+            put("msg", com.deskbot.os.util.AsciiSanitizer.sanitizeMessage(msg))
+            put("ts", ts)
+        }.toString()
+
+        managerScope.launch {
+            try {
+                mqttClient?.publishString(payload, TOPIC_NOTIF_STREAM, AWSIotMqttQos.QOS0)
+                Log.i(TAG, "[Live Anti-Backlog] Dispatched QoS 0 live alert -> $payload")
+            } catch (e: Exception) {
+                Log.e(TAG, "[Live Anti-Backlog] Publish error to $TOPIC_NOTIF_STREAM: ${e.message}", e)
+            }
+        }
+    }
+
+    fun publishTimetableSync(timetablePayload: String) {
+        enqueueOrPublish(TOPIC_TIMETABLE_SYNC, timetablePayload, AWSIotMqttQos.QOS1)
     }
 
     fun publishDND(enabled: Boolean) {

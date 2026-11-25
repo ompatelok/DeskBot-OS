@@ -1,4 +1,4 @@
-﻿package com.deskbot.os.data
+package com.deskbot.os.data
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
@@ -14,6 +14,7 @@ data class SelectedConversation(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val appPackage: String,
     val conversationTitle: String,
+    val customNickname: String? = null,
     val matchType: String = "exact",
     val isEnabled: Boolean = true
 )

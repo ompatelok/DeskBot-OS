@@ -16,12 +16,16 @@ data class SelectedConversation(
     val conversationTitle: String,
     val customNickname: String? = null,
     val matchType: String = "exact",
-    val isEnabled: Boolean = true
+    val isEnabled: Boolean = true,
+    val isMuted: Boolean = false,
+    val hidePreview: Boolean = false,
+    val isGroup: Boolean = false
 )
 
 @Entity(tableName = "discovered_conversations")
 data class DiscoveredConversation(
     @PrimaryKey val conversationTitle: String,
     val appPackage: String,
-    val lastSeenTimestamp: Long
+    val lastSeenTimestamp: Long,
+    val isGroup: Boolean = false
 )

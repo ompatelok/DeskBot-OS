@@ -6,9 +6,11 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.deskbot.os.MqttManager
+import com.deskbot.os.data.AllowlistMode
 import com.deskbot.os.data.ConsentManager
 import com.deskbot.os.data.DeskBotDatabase
 import com.deskbot.os.data.DiscoveredConversation
+import com.deskbot.os.data.PatternMatchMode
 import com.deskbot.os.data.SelectedConversation
 import com.deskbot.os.util.AsciiSanitizer
 import kotlinx.coroutines.CoroutineScope
@@ -18,17 +20,126 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
+ * Pure, unit-testable policy engine for evaluating WhatsApp notifications
+ * against Play Store consent, Allowlist Mode (ONLY_MY_CHATS vs ALL_CHATS),
+ * mute rules, custom nicknames, and message-hiding preferences.
+ */
+object NotificationBridgePolicy {
+
+    sealed class Decision {
+        data class Forward(
+            val sender: String,
+            val message: String,
+            val matchedRuleId: Long? = null
+        ) : Decision()
+
+        data class RecordDiscovered(
+            val conversationTitle: String
+        ) : Decision()
+
+        data class Drop(val reason: String) : Decision()
+    }
+
+    fun matchesRule(
+        rule: SelectedConversation,
+        conversationTitle: String,
+        standardTitle: String
+    ): Boolean {
+        val pattern = rule.conversationTitle.trim()
+        if (pattern.isEmpty()) return false
+
+        return when (PatternMatchMode.fromDb(rule.matchType)) {
+            PatternMatchMode.EXACT ->
+                pattern.equals(conversationTitle, ignoreCase = true) ||
+                    pattern.equals(standardTitle, ignoreCase = true)
+
+            PatternMatchMode.CONTAINS ->
+                conversationTitle.contains(pattern, ignoreCase = true) ||
+                    standardTitle.contains(pattern, ignoreCase = true)
+
+            PatternMatchMode.STARTS_WITH ->
+                conversationTitle.startsWith(pattern, ignoreCase = true) ||
+                    standardTitle.startsWith(pattern, ignoreCase = true)
+
+            PatternMatchMode.REGEX -> try {
+                val regex = Regex(pattern, RegexOption.IGNORE_CASE)
+                regex.containsMatchIn(conversationTitle) || regex.containsMatchIn(standardTitle)
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    fun evaluate(
+        allowlistMode: AllowlistMode,
+        globalHideMessageText: Boolean,
+        rules: List<SelectedConversation>,
+        conversationTitle: String,
+        standardTitle: String,
+        rawMessage: String
+    ): Decision {
+        val matchedRule = rules.firstOrNull { rule ->
+            matchesRule(rule, conversationTitle, standardTitle)
+        }
+
+        // Muted chats stay muted in BOTH ONLY_MY_CHATS and ALL_CHATS modes
+        if (matchedRule != null && matchedRule.isMuted) {
+            return Decision.Drop("Chat is muted")
+        }
+
+        val hideText = globalHideMessageText || (matchedRule?.hidePreview == true)
+        val sanitizedMsg = if (hideText) "New message" else AsciiSanitizer.sanitizeMessage(rawMessage)
+
+        return when (allowlistMode) {
+            AllowlistMode.ONLY_MY_CHATS -> {
+                if (matchedRule == null || !matchedRule.isEnabled) {
+                    if (conversationTitle.isNotBlank()) {
+                        Decision.RecordDiscovered(conversationTitle.take(60))
+                    } else {
+                        Decision.Drop("Empty title")
+                    }
+                } else {
+                    val rawDisplayName = when {
+                        !matchedRule.customNickname.isNullOrBlank() -> matchedRule.customNickname.trim()
+                        conversationTitle.isNotBlank() -> conversationTitle
+                        else -> standardTitle
+                    }
+                    Decision.Forward(
+                        sender = AsciiSanitizer.sanitizeSender(rawDisplayName, matchedRule.customNickname),
+                        message = sanitizedMsg,
+                        matchedRuleId = matchedRule.id
+                    )
+                }
+            }
+
+            AllowlistMode.ALL_CHATS -> {
+                // Forward every non-muted chat; preserve saved nicknames if any
+                val rawDisplayName = when {
+                    matchedRule != null && !matchedRule.customNickname.isNullOrBlank() ->
+                        matchedRule.customNickname.trim()
+                    conversationTitle.isNotBlank() -> conversationTitle
+                    else -> standardTitle
+                }
+                Decision.Forward(
+                    sender = AsciiSanitizer.sanitizeSender(rawDisplayName, matchedRule?.customNickname),
+                    message = sanitizedMsg,
+                    matchedRuleId = matchedRule?.id
+                )
+            }
+        }
+    }
+}
+
+/**
  * Play Store-compliant WhatsApp Notification Bridge for DeskBot OS.
  *
  * Compliance & Architecture Guarantees:
  * 1. Prominent Consent Gating: Zero processing occurs unless the user has explicitly accepted
  *    the in-app Notification Disclosure via [ConsentManager].
  * 2. Scope Minimization: Exclusively listens to official WhatsApp packages (personal & business).
- * 3. Strict Allowlist Enforcement: Only explicit user-allowlisted chats are forwarded to MQTT.
- *    Non-allowlisted chats are never relayed; their sender titles are only discovered locally
- *    in the on-device Room database to enable 1-tap whitelisting.
- * 4. Custom Display Name (Nickname) Manager: Resolves user-configured 1-15 character ASCII aliases.
- * 5. Anti-Backlog Live Dispatcher: Bypasses offline queues, emits QoS 0, and rate-limits to protect
+ * 3. Progressive Allowlist Mode: Supports ONLY_MY_CHATS (default, strict allowlist + local discovery)
+ *    and ALL_CHATS (preserves nicknames and keeps muted chats muted).
+ * 4. Anti-Backlog Live Dispatcher: Bypasses offline queues, emits QoS 0, and rate-limits to protect
  *    the ESP8266 OLED buffer without historical backlog flood.
  */
 class DeskBotNotificationListener : NotificationListenerService() {
@@ -39,7 +150,9 @@ class DeskBotNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val TAG = "DeskBotNotifBridge"
-        val ALLOWED_PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
+        const val PKG_WHATSAPP = "com.whatsapp"
+        const val PKG_WHATSAPP_BUSINESS = "com.whatsapp.w4b"
+        val ALLOWED_PACKAGES = setOf(PKG_WHATSAPP, PKG_WHATSAPP_BUSINESS)
     }
 
     override fun onCreate() {
@@ -78,7 +191,7 @@ class DeskBotNotificationListener : NotificationListenerService() {
 
         serviceScope.launch {
             try {
-                processWhatsAppNotification(sbn, packageName, notification)
+                processWhatsAppNotification(packageName, notification)
             } catch (e: Exception) {
                 Log.e(TAG, "Error processing WhatsApp notification: ${e.message}", e)
             }
@@ -86,25 +199,37 @@ class DeskBotNotificationListener : NotificationListenerService() {
     }
 
     private suspend fun processWhatsAppNotification(
-        sbn: StatusBarNotification,
         packageName: String,
         notification: Notification
     ) {
+        val prefs = consentManager.getBridgePreferencesNow()
+
         // 1. Play Store Policy Check: Explicit User Consent Verification
-        if (!consentManager.isConsentGrantedNow()) {
+        if (!prefs.consentGranted) {
             Log.d(TAG, "Notification received but user consent is NOT granted. Dropping immediately.")
             return
         }
 
+        // 2. Master switch & pause timer check
+        if (!prefs.isBridgeActive()) {
+            Log.d(TAG, "Bridge is OFF or paused. Dropping notification.")
+            return
+        }
+
+        // 3. Per-app pill toggle check
+        if (packageName == PKG_WHATSAPP && !prefs.allowWhatsAppPersonal) return
+        if (packageName == PKG_WHATSAPP_BUSINESS && !prefs.allowWhatsAppBusiness) return
+
         val extras = notification.extras ?: return
 
-        // 2. Extract conversation title and raw message text
+        // 4. Extract conversation title and raw message text
         val groupTitle: String? = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
+        val isGroup = !groupTitle.isNullOrBlank()
         val standardTitle: String = (extras.getCharSequence(Notification.EXTRA_TITLE)
             ?: extras.getString("android.title")
             ?: "").toString().trim()
 
-        val conversationTitle: String = if (!groupTitle.isNullOrBlank()) groupTitle else standardTitle
+        val conversationTitle: String = if (isGroup) groupTitle!! else standardTitle
 
         val rawMessage: String = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_TEXT)
@@ -115,77 +240,50 @@ class DeskBotNotificationListener : NotificationListenerService() {
             return
         }
 
-        // 3. Match against User-Configured Allowlist from Room DB
+        // 5. Evaluate policy against Room rules
         val filterDao = database.filterDao()
-        val activeRules = filterDao.getActiveConversationsSync(ALLOWED_PACKAGES.toList())
-
-        val matchedRule: SelectedConversation? = activeRules.firstOrNull { rule ->
-            matchesRule(rule, conversationTitle, standardTitle)
-        }
-
+        val allRules = filterDao.getAllConversationsSync(ALLOWED_PACKAGES.toList())
         val nowEpochMs = System.currentTimeMillis()
 
-        if (matchedRule == null) {
-            // Not allowlisted: strictly drop content to protect privacy.
-            // Record discovered conversation title for convenient in-app 1-tap addition.
-            if (conversationTitle.isNotBlank()) {
+        when (
+            val decision = NotificationBridgePolicy.evaluate(
+                allowlistMode = prefs.allowlistMode,
+                globalHideMessageText = prefs.globalHideMessageText,
+                rules = allRules,
+                conversationTitle = conversationTitle,
+                standardTitle = standardTitle,
+                rawMessage = rawMessage
+            )
+        ) {
+            is NotificationBridgePolicy.Decision.Drop -> {
+                Log.d(TAG, "Dropped WhatsApp notification ($conversationTitle): ${decision.reason}")
+            }
+
+            is NotificationBridgePolicy.Decision.RecordDiscovered -> {
                 filterDao.recordDiscovered(
                     DiscoveredConversation(
-                        conversationTitle = conversationTitle.take(60),
+                        conversationTitle = decision.conversationTitle,
                         appPackage = packageName,
-                        lastSeenTimestamp = nowEpochMs
+                        lastSeenTimestamp = nowEpochMs,
+                        isGroup = isGroup
                     )
                 )
-                Log.d(TAG, "Discovered non-allowlisted WhatsApp chat: '$conversationTitle'. Recorded locally, not forwarded.")
+                Log.d(TAG, "Discovered non-allowlisted WhatsApp chat: '${decision.conversationTitle}'. Recorded locally.")
             }
-            return
-        }
 
-        // 4. Resolve Custom Display Name (Nickname)
-        // If a nickname is set, use it; otherwise fall back to conversation or sender title
-        val rawDisplayName: String = when {
-            !matchedRule.customNickname.isNullOrBlank() -> matchedRule.customNickname.trim()
-            conversationTitle.isNotBlank() -> conversationTitle
-            else -> standardTitle
-        }
-
-        // 5. Strict ASCII Sanitization conforming to ESP8266 SH1106 OLED contract
-        val sanitizedSender = AsciiSanitizer.sanitizeSender(
-            sender = rawDisplayName,
-            customNickname = matchedRule.customNickname
-        )
-        val sanitizedMsg = AsciiSanitizer.sanitizeMessage(rawMessage)
-        val tsSeconds = nowEpochMs / 1000L
-
-        Log.i(TAG, "Allowlisted alert: '$conversationTitle' -> Custom Display: '$sanitizedSender' | Msg: '$sanitizedMsg'")
-
-        // 6. Live Anti-Backlog Dispatcher (QoS 0, retain = false, zero backlog queueing)
-        MqttManager.getInstance(applicationContext).publishLiveNotification(
-            source = "WhatsApp",
-            sender = sanitizedSender,
-            msg = sanitizedMsg,
-            ts = tsSeconds
-        )
-    }
-
-    private fun matchesRule(
-        rule: SelectedConversation,
-        conversationTitle: String,
-        standardTitle: String
-    ): Boolean {
-        if (!rule.isEnabled) return false
-        val rulePattern = rule.conversationTitle.trim()
-
-        return if (rule.matchType.equals("regex", ignoreCase = true)) {
-            try {
-                val regex = Regex(rulePattern, RegexOption.IGNORE_CASE)
-                regex.containsMatchIn(conversationTitle) || regex.containsMatchIn(standardTitle)
-            } catch (_: Exception) {
-                false
+            is NotificationBridgePolicy.Decision.Forward -> {
+                val tsSeconds = nowEpochMs / 1000L
+                Log.i(TAG, "Dispatching (${prefs.allowlistMode}): '${decision.sender}' | '${decision.message}'")
+                val dispatched = MqttManager.getInstance(applicationContext).publishLiveNotification(
+                    source = "WhatsApp",
+                    sender = decision.sender,
+                    msg = decision.message,
+                    ts = tsSeconds
+                )
+                if (dispatched) {
+                    consentManager.incrementForwardedToday()
+                }
             }
-        } else {
-            rulePattern.equals(conversationTitle, ignoreCase = true) ||
-            rulePattern.equals(standardTitle, ignoreCase = true)
         }
     }
 

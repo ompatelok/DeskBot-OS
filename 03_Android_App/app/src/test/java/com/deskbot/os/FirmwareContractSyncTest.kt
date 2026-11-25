@@ -1,7 +1,10 @@
 package com.deskbot.os
 
+import com.deskbot.os.data.AllowlistMode
 import com.deskbot.os.data.DeskTimetableEvent
+import com.deskbot.os.data.SelectedConversation
 import com.deskbot.os.data.TimetableSyncManager
+import com.deskbot.os.service.NotificationBridgePolicy
 import com.deskbot.os.util.AsciiSanitizer
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -155,5 +158,142 @@ class FirmwareContractSyncTest {
             assertTrue(obj.getString("category").length <= 7)
             assertTrue(obj.has("done"))
         }
+    }
+
+    @Test
+    fun testTasksSyncPayload_clearPayload() {
+        val jsonStr = buildTasksMqttPayload(emptyList(), clear = true)
+        val json = JSONObject(jsonStr)
+        assertTrue(json.getBoolean("clear"))
+    }
+
+    @Test
+    fun testNotificationPolicy_onlyMyChatsMode() {
+        val rules = listOf(
+            SelectedConversation(
+                id = 1,
+                appPackage = "com.whatsapp",
+                conversationTitle = "+91 98765 43210",
+                customNickname = "Mom",
+                matchType = "exact",
+                isEnabled = true,
+                isMuted = false
+            ),
+            SelectedConversation(
+                id = 2,
+                appPackage = "com.whatsapp",
+                conversationTitle = "Spam Group",
+                matchType = "exact",
+                isEnabled = false,
+                isMuted = true
+            )
+        )
+
+        // Allowlisted chat forwards with custom nickname
+        val d1 = NotificationBridgePolicy.evaluate(
+            allowlistMode = AllowlistMode.ONLY_MY_CHATS,
+            globalHideMessageText = false,
+            rules = rules,
+            conversationTitle = "+91 98765 43210",
+            standardTitle = "+91 98765 43210",
+            rawMessage = "Dinner is ready"
+        )
+        assertTrue(d1 is NotificationBridgePolicy.Decision.Forward)
+        assertEquals("Mom", (d1 as NotificationBridgePolicy.Decision.Forward).sender)
+        assertEquals("Dinner is ready", d1.message)
+
+        // Unlisted chat is recorded locally, never forwarded
+        val d2 = NotificationBridgePolicy.evaluate(
+            allowlistMode = AllowlistMode.ONLY_MY_CHATS,
+            globalHideMessageText = false,
+            rules = rules,
+            conversationTitle = "Unknown Contact",
+            standardTitle = "Unknown Contact",
+            rawMessage = "Secret text"
+        )
+        assertTrue(d2 is NotificationBridgePolicy.Decision.RecordDiscovered)
+        assertEquals("Unknown Contact", (d2 as NotificationBridgePolicy.Decision.RecordDiscovered).conversationTitle)
+
+        // Muted chat is dropped
+        val d3 = NotificationBridgePolicy.evaluate(
+            allowlistMode = AllowlistMode.ONLY_MY_CHATS,
+            globalHideMessageText = false,
+            rules = rules,
+            conversationTitle = "Spam Group",
+            standardTitle = "Spam Group",
+            rawMessage = "Buy now"
+        )
+        assertTrue(d3 is NotificationBridgePolicy.Decision.Drop)
+    }
+
+    @Test
+    fun testNotificationPolicy_allChatsModePreservesNicknamesAndMutes() {
+        val rules = listOf(
+            SelectedConversation(
+                id = 1,
+                appPackage = "com.whatsapp",
+                conversationTitle = "Project Falcon Group",
+                customNickname = "Falcon",
+                matchType = "contains",
+                isEnabled = true,
+                isMuted = false
+            ),
+            SelectedConversation(
+                id = 2,
+                appPackage = "com.whatsapp",
+                conversationTitle = "Muted Chat",
+                matchType = "exact",
+                isEnabled = false,
+                isMuted = true
+            )
+        )
+
+        // Unlisted chat forwards in ALL_CHATS mode
+        val d1 = NotificationBridgePolicy.evaluate(
+            allowlistMode = AllowlistMode.ALL_CHATS,
+            globalHideMessageText = false,
+            rules = rules,
+            conversationTitle = "Alex Rivera",
+            standardTitle = "Alex Rivera",
+            rawMessage = "On my way"
+        )
+        assertTrue(d1 is NotificationBridgePolicy.Decision.Forward)
+        assertEquals("Alex Rivera", (d1 as NotificationBridgePolicy.Decision.Forward).sender)
+
+        // Saved nickname still applies in ALL_CHATS mode
+        val d2 = NotificationBridgePolicy.evaluate(
+            allowlistMode = AllowlistMode.ALL_CHATS,
+            globalHideMessageText = true,
+            rules = rules,
+            conversationTitle = "Project Falcon Group",
+            standardTitle = "Project Falcon Group",
+            rawMessage = "Confidential update"
+        )
+        assertTrue(d2 is NotificationBridgePolicy.Decision.Forward)
+        assertEquals("Falcon", (d2 as NotificationBridgePolicy.Decision.Forward).sender)
+        assertEquals("New message", d2.message)
+
+        // Muted chat stays muted even in ALL_CHATS mode
+        val d3 = NotificationBridgePolicy.evaluate(
+            allowlistMode = AllowlistMode.ALL_CHATS,
+            globalHideMessageText = false,
+            rules = rules,
+            conversationTitle = "Muted Chat",
+            standardTitle = "Muted Chat",
+            rawMessage = "Noise"
+        )
+        assertTrue(d3 is NotificationBridgePolicy.Decision.Drop)
+    }
+
+    @Test
+    fun testNotificationPolicy_patternMatchModes() {
+        val containsRule = SelectedConversation(appPackage = "com.whatsapp", conversationTitle = "Dev", matchType = "contains")
+        val startsRule = SelectedConversation(appPackage = "com.whatsapp", conversationTitle = "VIP:", matchType = "starts_with")
+        val regexRule = SelectedConversation(appPackage = "com.whatsapp", conversationTitle = ".*Family.*", matchType = "regex")
+
+        assertTrue(NotificationBridgePolicy.matchesRule(containsRule, "Core Dev Team", "Core Dev Team"))
+        assertTrue(NotificationBridgePolicy.matchesRule(startsRule, "VIP: Sarah", "VIP: Sarah"))
+        assertFalse(NotificationBridgePolicy.matchesRule(startsRule, "Not VIP: Sarah", "Not VIP: Sarah"))
+        assertTrue(NotificationBridgePolicy.matchesRule(regexRule, "My Family Group", "My Family Group"))
     }
 }

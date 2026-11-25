@@ -32,6 +32,15 @@ data class PendingMqttMessage(
     val qos: AWSIotMqttQos
 )
 
+data class DeviceHeartbeat(
+    val fwVersion: String = "4.5",
+    val batteryPct: Int = -1,
+    val rssi: Int = 0,
+    val isDnd: Boolean = false,
+    val buzzerEnabled: Boolean = true,
+    val lastSeenMs: Long = System.currentTimeMillis()
+)
+
 class MqttManager private constructor(context: Context) {
 
     private val appContext = context.applicationContext
@@ -55,6 +64,12 @@ class MqttManager private constructor(context: Context) {
 
     private val _waterCountToday = MutableStateFlow(0)
     val waterCountToday: StateFlow<Int> = _waterCountToday.asStateFlow()
+
+    private val _deviceHeartbeat = MutableStateFlow<DeviceHeartbeat?>(null)
+    val deviceHeartbeat: StateFlow<DeviceHeartbeat?> = _deviceHeartbeat.asStateFlow()
+
+    private val _offlineQueueSize = MutableStateFlow(0)
+    val offlineQueueSize: StateFlow<Int> = _offlineQueueSize.asStateFlow()
 
     private var mqttClient: AWSIotMqttManager? = null
 
@@ -103,6 +118,8 @@ class MqttManager private constructor(context: Context) {
         const val TOPIC_TIMETABLE_SYNC = "deskbot/timetable/sync"
         const val TOPIC_WATER_ACK = "deskbot/device/water_ack"
         const val TOPIC_TOUCH_WATER_ACK = "deskbot/touch/water_ack"
+        const val TOPIC_DEVICE_STATE = "deskbot/device/state"
+        const val TOPIC_DEVICE_EVENTS = "deskbot/device/events"
 
         private const val PACKET_TIMEOUT_WINDOW_MS = 15000L
         private const val WATCHDOG_INTERVAL_MS = 2000L
@@ -266,14 +283,42 @@ class MqttManager private constructor(context: Context) {
                 }
             }
 
+            val deviceStateListener = { topic: String, data: ByteArray ->
+                try {
+                    val payload = String(data, Charsets.UTF_8)
+                    val json = JSONObject(payload)
+                    val fw = json.optString("fw", json.optString("version", "4.5"))
+                    val bat = json.optInt("bat", json.optInt("batteryPct", -1))
+                    val rssi = json.optInt("rssi", 0)
+                    val dnd = json.optBoolean("dnd", _isDndActive.value)
+                    val buzzer = json.optBoolean("buzzer", true)
+                    _isDndActive.value = dnd
+                    _deviceHeartbeat.value = DeviceHeartbeat(
+                        fwVersion = fw,
+                        batteryPct = bat,
+                        rssi = rssi,
+                        isDnd = dnd,
+                        buzzerEnabled = buzzer,
+                        lastSeenMs = System.currentTimeMillis()
+                    )
+                    Log.i(TAG, "Received device state heartbeat on $topic: fw=$fw rssi=$rssi bat=$bat")
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error handling device state packet", e)
+                }
+            }
+
             try {
                 // Subscribe strictly to TOPIC_POSTURE_LIVE to avoid duplicate delivery from catch-all
                 mqttClient?.subscribeToTopic(TOPIC_POSTURE_LIVE, AWSIotMqttQos.QOS0) { t, d -> listener(t, d) }
                 mqttClient?.subscribeToTopic(TOPIC_WATER_ACK, AWSIotMqttQos.QOS1) { t, d -> waterAckListener(t, d) }
                 mqttClient?.subscribeToTopic(TOPIC_TOUCH_WATER_ACK, AWSIotMqttQos.QOS1) { t, d -> waterAckListener(t, d) }
                 mqttClient?.subscribeToTopic("deskbot/action", AWSIotMqttQos.QOS1) { t, d -> waterAckListener(t, d) }
+                mqttClient?.subscribeToTopic(TOPIC_DEVICE_STATE, AWSIotMqttQos.QOS0) { t, d -> deviceStateListener(t, d) }
+                mqttClient?.subscribeToTopic(TOPIC_DEVICE_EVENTS, AWSIotMqttQos.QOS0) { t, d ->
+                    Log.d(TAG, "Received device event on $t: ${String(d, Charsets.UTF_8)}")
+                }
                 isSubscribed.set(true)
-                Log.i(TAG, "Subscribed successfully to $TOPIC_POSTURE_LIVE, $TOPIC_WATER_ACK, $TOPIC_TOUCH_WATER_ACK, deskbot/action")
+                Log.i(TAG, "Subscribed successfully to $TOPIC_POSTURE_LIVE, $TOPIC_WATER_ACK, $TOPIC_DEVICE_STATE")
             } catch (e: Exception) {
                 isSubscribed.set(false)
                 Log.w(TAG, "Subscription attempt deferred: ${e.message}")
@@ -350,6 +395,7 @@ class MqttManager private constructor(context: Context) {
                 offlineQueue.poll()
             }
             offlineQueue.offer(PendingMqttMessage(topic, payload, qos))
+            _offlineQueueSize.value = offlineQueue.size
             Log.d(TAG, "Offline: message enqueued for $topic (queue size: ${offlineQueue.size})")
             return
         }
@@ -364,6 +410,7 @@ class MqttManager private constructor(context: Context) {
                     offlineQueue.poll()
                 }
                 offlineQueue.offer(PendingMqttMessage(topic, payload, qos))
+                _offlineQueueSize.value = offlineQueue.size
             }
         }
     }
@@ -374,15 +421,18 @@ class MqttManager private constructor(context: Context) {
         managerScope.launch {
             while (isBrokerConnected && offlineQueue.isNotEmpty()) {
                 val item = offlineQueue.poll() ?: break
+                _offlineQueueSize.value = offlineQueue.size
                 try {
                     mqttClient?.publishString(item.payload, item.topic, item.qos)
                     Log.d(TAG, "Drained message to ${item.topic}")
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to drain message to ${item.topic}", e)
                     offlineQueue.offer(item)
+                    _offlineQueueSize.value = offlineQueue.size
                     break
                 }
             }
+            _offlineQueueSize.value = offlineQueue.size
         }
     }
 
@@ -405,22 +455,22 @@ class MqttManager private constructor(context: Context) {
         sender: String,
         msg: String,
         ts: Long = System.currentTimeMillis() / 1000L
-    ) {
+    ): Boolean {
         val now = System.currentTimeMillis()
 
         if (!isBrokerConnected) {
             Log.w(TAG, "[Live Anti-Backlog] Dropping notification for '$sender' (Broker not connected)")
-            return
+            return false
         }
 
         if (now - lastLiveNotifDispatchTime < 2500L) {
             Log.w(TAG, "[Live Anti-Backlog] Rate-limiting notification for '$sender' (Dispatched too recently)")
-            return
+            return false
         }
 
         if (now - lastLiveNotifDispatchTime < 4000L && sender == lastLiveNotifSender && msg == lastLiveNotifMsg) {
             Log.d(TAG, "[Live Anti-Backlog] Dropping duplicate notification for '$sender'")
-            return
+            return false
         }
 
         lastLiveNotifDispatchTime = now
@@ -442,6 +492,7 @@ class MqttManager private constructor(context: Context) {
                 Log.e(TAG, "[Live Anti-Backlog] Publish error to $TOPIC_NOTIF_STREAM: ${e.message}", e)
             }
         }
+        return true
     }
 
     fun publishTimetableSync(timetablePayload: String) {

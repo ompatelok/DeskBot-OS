@@ -76,8 +76,20 @@ import com.deskbot.os.work.DataRetentionWorker
 import com.deskbot.os.work.PurgeDiscoveredWorker
 import com.deskbot.os.ui.DeskTimetableManagerCard
 import com.deskbot.os.ui.WhatsAppNicknameManagerModal
+import com.deskbot.os.ui.DeskBotDotMatrixTheme
+import com.deskbot.os.ui.DotMatrixColors
+import com.deskbot.os.ui.DotMatrixType
+import com.deskbot.os.ui.DotMatrixChip
+import com.deskbot.os.ui.DotLed
+import com.deskbot.os.ui.HomeScreen
+import com.deskbot.os.ui.BridgeScreen
+import com.deskbot.os.ui.DeskScreen
+import com.deskbot.os.ui.ReportScreen
+import com.deskbot.os.ui.OnboardingFlowScreen
+import com.deskbot.os.ui.SettingsBottomSheet
 import com.deskbot.os.util.AsciiSanitizer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -170,7 +182,10 @@ fun savePersistedTasks(context: Context, tasks: List<DeskTask>) {
  * - category: max 7 ASCII chars
  * - done: boolean
  */
-fun buildTasksMqttPayload(tasks: List<DeskTask>): String {
+fun buildTasksMqttPayload(tasks: List<DeskTask>, clear: Boolean = false): String {
+    if (clear) {
+        return JSONObject().apply { put("clear", true) }.toString()
+    }
     val root = JSONObject()
     val array = JSONArray()
     tasks.take(6).forEach { t ->
@@ -326,11 +341,11 @@ private val CoralRed = Color(0xFFF87171)
 private val CyanAccent = Color(0xFF00F0FF)
 private val AmberWarn = Color(0xFFFBBF24)
 
-enum class NavScreen(val label: String, val icon: ImageVector) {
-    HUD("HUD", Icons.Default.Home),
-    ANALYTICS("METRICS", Icons.Default.Info),
-    DEVICE("DEVICE", Icons.Default.Share),
-    SETTINGS("CONFIG", Icons.Default.Settings)
+enum class NavScreen(val label: String) {
+    HOME("HOME"),
+    BRIDGE("BRIDGE"),
+    DESK("DESK"),
+    REPORT("REPORT")
 }
 
 @Composable
@@ -349,113 +364,471 @@ fun MainAppContainer(
     reminderSettings: ReminderSettings,
     shouldShowDailySummary: MutableState<Boolean>
 ) {
-    var currentScreen by remember { mutableStateOf(NavScreen.HUD) }
-    var analyticsInitialTab by remember { mutableStateOf(0) }
+    var currentScreen by remember { mutableStateOf(NavScreen.HOME) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val waterReminders by database.waterReminderDao().getAllEventsFlow().collectAsState(initial = emptyList())
-    val appLimitBreaks by database.appLimitBreakEventDao().getAllEventsFlow().collectAsState(initial = emptyList())
+
+    val bridgePrefs by consentManager.bridgePreferences.collectAsState(
+        initial = BridgePreferences(consentGranted = isConsentAcknowledged, onboardingCompleted = isConsentAcknowledged)
+    )
+    val deviceHeartbeat by mqttManager.deviceHeartbeat.collectAsState()
+    val hydrationStreak by mqttManager.hydrationStreak.collectAsState()
+    val waterCountToday by mqttManager.waterCountToday.collectAsState()
+    val offlineQueueSize by mqttManager.offlineQueueSize.collectAsState()
+
+    val filterDao = database.filterDao()
+    val rules by filterDao
+        .getAllConversationsForPackages(listOf("com.whatsapp", "com.whatsapp.w4b"))
+        .collectAsState(initial = emptyList())
+    val discoveredChats by filterDao
+        .getDiscoveredConversations()
+        .collectAsState(initial = emptyList())
+
+    val tasks = remember {
+        mutableStateListOf<DeskTask>().apply {
+            addAll(loadPersistedTasks(context))
+        }
+    }
+    val timetableEvents = remember {
+        mutableStateListOf<DeskTimetableEvent>().apply {
+            addAll(TimetableSyncManager.loadPersistedTimetable(context))
+        }
+    }
+
+    var taskSyncJob by remember { mutableStateOf<Job?>(null) }
+    var timetableSyncJob by remember { mutableStateOf<Job?>(null) }
+
+    val scheduleTasksSync: (Boolean) -> Unit = { isClear ->
+        savePersistedTasks(context, tasks)
+        taskSyncJob?.cancel()
+        taskSyncJob = scope.launch(Dispatchers.IO) {
+            delay(300L)
+            mqttManager.publishTaskSync(buildTasksMqttPayload(tasks, clear = isClear))
+        }
+    }
+
+    val scheduleTimetableSync: (Boolean) -> Unit = { isClear ->
+        TimetableSyncManager.savePersistedTimetable(context, timetableEvents)
+        timetableSyncJob?.cancel()
+        timetableSyncJob = scope.launch(Dispatchers.IO) {
+            delay(300L)
+            mqttManager.publishTimetableSync(
+                TimetableSyncManager.buildMqttPayload(timetableEvents, clear = isClear)
+            )
+        }
+    }
+
+    var isNotifPermissionGranted by remember {
+        mutableStateOf(
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        )
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isNotifPermissionGranted = NotificationManagerCompat
+                    .getEnabledListenerPackages(context)
+                    .contains(context.packageName)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(shouldShowDailySummary.value) {
         if (shouldShowDailySummary.value) {
-            currentScreen = NavScreen.ANALYTICS
-            analyticsInitialTab = 1
+            currentScreen = NavScreen.REPORT
             shouldShowDailySummary.value = false
         }
     }
 
-    var showStartupDisclosure by remember(isConsentAcknowledged) {
-        mutableStateOf(!isConsentAcknowledged)
-    }
+    var showSettingsSheet by remember { mutableStateOf(false) }
+    var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
+    var forceRedoOnboarding by remember { mutableStateOf(false) }
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .navigationBarsPadding(),
-        bottomBar = {
-            NavigationBar(
-                containerColor = Color(0xFF0A0C14),
-                tonalElevation = 8.dp
-            ) {
-                NavScreen.values().forEach { screen ->
-                    val isSelected = currentScreen == screen
-                    NavigationBarItem(
-                        selected = isSelected,
-                        onClick = { currentScreen = screen },
-                        icon = {
-                            Icon(
-                                imageVector = screen.icon,
-                                contentDescription = screen.label,
-                                tint = if (isSelected) CyanAccent else TextMuted
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = screen.label,
-                                fontSize = 9.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) CyanAccent else TextMuted
-                            )
-                        },
-                        colors = NavigationBarItemDefaults.colors(indicatorColor = Color(0xFF161D2B))
-                    )
+    DeskBotDotMatrixTheme {
+        if (!bridgePrefs.onboardingCompleted || forceRedoOnboarding) {
+            OnboardingFlowScreen(
+                connectionState = connectionState,
+                deviceHeartbeat = deviceHeartbeat,
+                isNotifPermissionGranted = isNotifPermissionGranted,
+                bridgePrefs = bridgePrefs,
+                onRetryDeviceLink = {
+                    mqttManager.forceReconnect()
+                    Toast.makeText(context, "Listening for DeskBot heartbeat...", Toast.LENGTH_SHORT).show()
+                },
+                onGrantConsentAndOpenSettings = {
+                    scope.launch {
+                        consentManager.recordConsentGranted()
+                        if (!isNotifPermissionGranted) {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }
+                    }
+                },
+                onToggleWhatsAppPersonal = { allow ->
+                    scope.launch { consentManager.setAllowWhatsAppPersonal(allow) }
+                },
+                onToggleWhatsAppBusiness = { allow ->
+                    scope.launch { consentManager.setAllowWhatsAppBusiness(allow) }
+                },
+                onFinishOnboarding = { chosenMode ->
+                    scope.launch {
+                        if (chosenMode == AllowlistMode.ALL_CHATS) {
+                            consentManager.confirmAllChatsMode()
+                        } else {
+                            consentManager.setAllowlistMode(AllowlistMode.ONLY_MY_CHATS)
+                        }
+                        consentManager.setOnboardingCompleted(true)
+                        forceRedoOnboarding = false
+                    }
                 }
-            }
-        },
-        containerColor = BgDark
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            when (currentScreen) {
-                NavScreen.HUD -> DashboardScreen(
-                    mqttManager = mqttManager,
-                    database = database,
-                    connectionState = connectionState,
-                    posture = posture,
-                    focusScore = focusScore,
-                    historyLogs = historyLogs
-                )
-                NavScreen.ANALYTICS -> AnalyticsScreen(
-                    historyLogs = historyLogs,
-                    dailySummaries = dailySummaries,
-                    waterReminders = waterReminders,
-                    appLimitBreaks = appLimitBreaks,
-                    initialTab = analyticsInitialTab
-                )
-                NavScreen.DEVICE -> DeviceHubScreen(
-                    mqttManager = mqttManager,
-                    connectionState = connectionState,
-                    posture = posture,
-                    focusScore = focusScore
-                )
-                NavScreen.SETTINGS -> UnifiedConfigScreen(
-                    db = database,
-                    consentManager = consentManager,
-                    settingsManager = settingsManager,
-                    reminderSettings = reminderSettings,
-                    isDndActive = isDndActive,
-                    onToggleDnd = { enabled -> mqttManager.publishDND(enabled) }
-                )
-            }
+            )
+        } else {
+            val isOnline = connectionState == ConnectionState.CONNECTED
+            Scaffold(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                containerColor = DotMatrixColors.Bg,
+                topBar = {
+                    // 56dp Top Bar: DESKBOT wordmark left, device status chip center/right, ⚙ Settings trigger right
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .height(56.dp),
+                        color = DotMatrixColors.Bg,
+                        shadowElevation = 0.dp
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "DESKBOT",
+                                    style = DotMatrixType.RowTitle.copy(
+                                        fontSize = 15.sp,
+                                        letterSpacing = 2.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
 
-            if (showStartupDisclosure) {
-                NotificationConsentDisclosureDialog(
-                    onDismiss = { showStartupDisclosure = false },
-                    onAccept = {
-                        scope.launch {
-                            consentManager.recordConsentGranted()
-                            showStartupDisclosure = false
-                            val hasAccess = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
-                            if (!hasAccess) {
-                                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    DotMatrixChip(
+                                        text = if (isOnline) {
+                                            "ONLINE · FW ${deviceHeartbeat?.fwVersion ?: "4.5"}"
+                                        } else {
+                                            "STANDALONE"
+                                        },
+                                        textColor = if (isOnline) DotMatrixColors.Accent else DotMatrixColors.Warn,
+                                        backgroundColor = if (isOnline) DotMatrixColors.AccentTint else DotMatrixColors.Raised,
+                                        borderColor = if (isOnline) DotMatrixColors.Accent.copy(alpha = 0.5f) else DotMatrixColors.Hairline,
+                                        leadingDot = {
+                                            DotLed(isOnline = isOnline, size = 8.dp)
+                                        },
+                                        onClick = {
+                                            mqttManager.forceReconnect()
+                                            Toast.makeText(context, "Refreshing DeskBot link...", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+
+                                    IconButton(
+                                        onClick = { showSettingsSheet = true },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Settings,
+                                            contentDescription = "Settings",
+                                            tint = DotMatrixColors.TextPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = DotMatrixColors.Hairline, thickness = 1.dp)
+                        }
+                    }
+                },
+                bottomBar = {
+                    // Clean 4-destination text-first bottom bar (HOME / BRIDGE / DESK / REPORT) with 6dp #00F0FF dot above active label
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = DotMatrixColors.Bg,
+                        shadowElevation = 0.dp
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = DotMatrixColors.Hairline, thickness = 1.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(58.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                NavScreen.entries.forEach { screen ->
+                                    val isSelected = currentScreen == screen
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clickable { currentScreen = screen },
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.height(10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isSelected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .clip(CircleShape)
+                                                        .background(DotMatrixColors.Accent)
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = screen.label,
+                                            style = DotMatrixType.ChipLabel.copy(
+                                                color = if (isSelected) DotMatrixColors.TextPrimary else DotMatrixColors.TextSecondary,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                )
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    when (currentScreen) {
+                        NavScreen.HOME -> HomeScreen(
+                            connectionState = connectionState,
+                            posture = posture,
+                            focusScore = focusScore,
+                            hydrationStreak = hydrationStreak,
+                            waterCountToday = waterCountToday,
+                            reminderSettings = reminderSettings,
+                            bridgePrefs = bridgePrefs,
+                            isNotifPermissionGranted = isNotifPermissionGranted,
+                            tasks = tasks,
+                            timetableEvents = timetableEvents,
+                            onRefreshConnection = {
+                                mqttManager.forceReconnect()
+                                Toast.makeText(context, "Refreshing telemetry...", Toast.LENGTH_SHORT).show()
+                            },
+                            onNavigateToBridge = { currentScreen = NavScreen.BRIDGE },
+                            onNavigateToDesk = { currentScreen = NavScreen.DESK }
+                        )
+
+                        NavScreen.BRIDGE -> BridgeScreen(
+                            connectionState = connectionState,
+                            isNotifPermissionGranted = isNotifPermissionGranted,
+                            bridgePrefs = bridgePrefs,
+                            rules = rules,
+                            discoveredChats = discoveredChats,
+                            onRequestEnablePermission = {
+                                scope.launch {
+                                    consentManager.recordConsentGranted()
+                                    if (!isNotifPermissionGranted) {
+                                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                    }
+                                }
+                            },
+                            onToggleBridgeEnabled = { enabled ->
+                                scope.launch { consentManager.setBridgeEnabled(enabled) }
+                            },
+                            onPauseBridgeUntil = { untilMs ->
+                                scope.launch { consentManager.pauseBridgeUntil(untilMs) }
+                            },
+                            onToggleGlobalHideText = { hide ->
+                                scope.launch { consentManager.setGlobalHideMessageText(hide) }
+                            },
+                            onToggleWhatsAppPersonal = { allow ->
+                                scope.launch { consentManager.setAllowWhatsAppPersonal(allow) }
+                            },
+                            onToggleWhatsAppBusiness = { allow ->
+                                scope.launch { consentManager.setAllowWhatsAppBusiness(allow) }
+                            },
+                            onSelectAllowlistMode = { mode ->
+                                scope.launch { consentManager.setAllowlistMode(mode) }
+                            },
+                            onConfirmAllChatsMode = {
+                                scope.launch { consentManager.confirmAllChatsMode() }
+                            },
+                            onUpsertRule = { rule ->
+                                scope.launch(Dispatchers.IO) {
+                                    filterDao.upsertSelectedConversation(rule)
+                                    filterDao.removeDiscovered(rule.conversationTitle)
+                                }
+                            },
+                            onToggleRuleEnabled = { id, enabled ->
+                                scope.launch(Dispatchers.IO) { filterDao.updateEnabled(id, enabled) }
+                            },
+                            onToggleRuleHidePreview = { id, hide ->
+                                scope.launch(Dispatchers.IO) { filterDao.updateHidePreview(id, hide) }
+                            },
+                            onUpdateRuleNickname = { id, nick ->
+                                scope.launch(Dispatchers.IO) { filterDao.updateNickname(id, nick) }
+                            },
+                            onMuteRule = { id, muted ->
+                                scope.launch(Dispatchers.IO) { filterDao.updateMuted(id, muted, !muted) }
+                            },
+                            onDeleteRule = { rule ->
+                                scope.launch(Dispatchers.IO) { filterDao.deleteSelectedConversation(rule) }
+                            },
+                            onAllowDiscovered = { discovered, nick ->
+                                scope.launch(Dispatchers.IO) {
+                                    filterDao.upsertSelectedConversation(
+                                        SelectedConversation(
+                                            appPackage = discovered.appPackage,
+                                            conversationTitle = discovered.conversationTitle,
+                                            customNickname = nick,
+                                            matchType = "exact",
+                                            isEnabled = true,
+                                            isMuted = false,
+                                            isGroup = discovered.isGroup
+                                        )
+                                    )
+                                    filterDao.removeDiscovered(discovered.conversationTitle)
+                                }
+                            },
+                            onMuteDiscovered = { discovered ->
+                                scope.launch(Dispatchers.IO) {
+                                    filterDao.upsertSelectedConversation(
+                                        SelectedConversation(
+                                            appPackage = discovered.appPackage,
+                                            conversationTitle = discovered.conversationTitle,
+                                            matchType = "exact",
+                                            isEnabled = false,
+                                            isMuted = true,
+                                            isGroup = discovered.isGroup
+                                        )
+                                    )
+                                    filterDao.removeDiscovered(discovered.conversationTitle)
+                                }
+                            },
+                            onDismissDiscovered = { title ->
+                                scope.launch(Dispatchers.IO) { filterDao.removeDiscovered(title) }
+                            },
+                            onClearRulesAndNicknames = {
+                                scope.launch(Dispatchers.IO) {
+                                    filterDao.clearAllSelectedConversations()
+                                    filterDao.clearAllDiscovered()
+                                }
+                                Toast.makeText(context, "Cleared all rules & nicknames", Toast.LENGTH_SHORT).show()
+                            },
+                            onSendTestAlert = {
+                                mqttManager.publishLiveNotification(
+                                    source = "WhatsApp",
+                                    sender = "DeskBot",
+                                    msg = if (bridgePrefs.globalHideMessageText) "New message" else "Live bridge test OK!",
+                                    ts = System.currentTimeMillis() / 1000L
+                                )
+                                Toast.makeText(context, "Test alert dispatched (QoS 0)", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+
+                        NavScreen.DESK -> DeskScreen(
+                            connectionState = connectionState,
+                            offlineQueueSize = offlineQueueSize,
+                            tasks = tasks,
+                            timetableEvents = timetableEvents,
+                            onToggleTask = { task, done ->
+                                val idx = tasks.indexOfFirst { it.id == task.id }
+                                if (idx != -1) {
+                                    tasks[idx] = task.copy(isCompleted = done)
+                                    scheduleTasksSync(false)
+                                }
+                            },
+                            onSaveTask = { task ->
+                                val idx = tasks.indexOfFirst { it.id == task.id }
+                                if (idx != -1) tasks[idx] = task else tasks.add(task)
+                                scheduleTasksSync(false)
+                            },
+                            onDeleteTask = { task ->
+                                tasks.removeAll { it.id == task.id }
+                                scheduleTasksSync(tasks.isEmpty())
+                            },
+                            onClearTasks = {
+                                tasks.clear()
+                                scheduleTasksSync(true)
+                                Toast.makeText(context, "Cleared tasks on DeskBot", Toast.LENGTH_SHORT).show()
+                            },
+                            onSaveTimetableEvent = { ev ->
+                                val idx = timetableEvents.indexOfFirst { it.id == ev.id }
+                                if (idx != -1) {
+                                    timetableEvents[idx] = ev
+                                } else if (timetableEvents.size < 10) {
+                                    timetableEvents.add(ev)
+                                } else {
+                                    Toast.makeText(context, "Max 10 scheduled events", Toast.LENGTH_SHORT).show()
+                                }
+                                scheduleTimetableSync(false)
+                            },
+                            onToggleTimetableEvent = { ev, enabled ->
+                                val idx = timetableEvents.indexOfFirst { it.id == ev.id }
+                                if (idx != -1) {
+                                    timetableEvents[idx] = ev.copy(isEnabled = enabled)
+                                    scheduleTimetableSync(false)
+                                }
+                            },
+                            onDeleteTimetableEvent = { ev ->
+                                timetableEvents.removeAll { it.id == ev.id }
+                                scheduleTimetableSync(timetableEvents.isEmpty())
+                            },
+                            onClearTimetable = {
+                                timetableEvents.clear()
+                                scheduleTimetableSync(true)
+                                Toast.makeText(context, "Cleared timetable on DeskBot", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+
+                        NavScreen.REPORT -> ReportScreen(
+                            historyLogs = historyLogs,
+                            dailySummaries = dailySummaries,
+                            hydrationStreak = hydrationStreak,
+                            waterCountToday = waterCountToday
+                        )
+                    }
+
+                    if (showSettingsSheet) {
+                        SettingsBottomSheet(
+                            reminderSettings = reminderSettings,
+                            isDndActive = isDndActive,
+                            onDismiss = { showSettingsSheet = false },
+                            onUpdateEyeInterval = { min -> scope.launch { settingsManager.updateEyeInterval(min) } },
+                            onUpdateWaterInterval = { min -> scope.launch { settingsManager.updateWaterInterval(min) } },
+                            onToggleBuzzer = { en -> scope.launch { settingsManager.setBuzzerEnabled(en) } },
+                            onToggleDnd = { dnd -> mqttManager.publishDND(dnd) },
+                            onToggleContrast = { high ->
+                                mqttManager.publishDeviceCmd(if (high) "contrast_high" else "contrast_low")
+                            },
+                            onRedoSetup = { forceRedoOnboarding = true },
+                            onOpenPrivacyPolicy = { showPrivacyPolicyDialog = true }
+                        )
+                    }
+
+                    if (showPrivacyPolicyDialog) {
+                        PrivacyPolicyDialog(onDismiss = { showPrivacyPolicyDialog = false })
+                    }
+                }
             }
         }
     }

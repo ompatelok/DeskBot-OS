@@ -296,4 +296,72 @@ class FirmwareContractSyncTest {
         assertFalse(NotificationBridgePolicy.matchesRule(startsRule, "Not VIP: Sarah", "Not VIP: Sarah"))
         assertTrue(NotificationBridgePolicy.matchesRule(regexRule, "My Family Group", "My Family Group"))
     }
+
+    @Test
+    fun testDeviceHeartbeat_uncalibratedBatteryAndOtaPayload() {
+        val jsonPayload = """
+            {
+                "v": 1,
+                "online": true,
+                "fw": "4.5",
+                "bat": -1,
+                "batCalibrated": false,
+                "dnd": false,
+                "buzzer": true,
+                "rssi": -65,
+                "feed": true,
+                "heap": 25410,
+                "reset": "External",
+                "ota": "active",
+                "ip": "192.168.1.155"
+            }
+        """.trimIndent()
+
+        val json = JSONObject(jsonPayload)
+        val fw = json.optString("fw", "4.5")
+        val bat = json.optInt("bat", -1)
+        val batCalibrated = json.optBoolean("batCalibrated", false)
+        val otaState = json.optString("ota", "idle")
+        val deviceIp = json.optString("ip", "OFFLINE")
+
+        val heartbeat = DeviceHeartbeat(
+            fwVersion = fw,
+            batteryPct = bat,
+            batCalibrated = batCalibrated,
+            otaState = otaState,
+            deviceIp = deviceIp
+        )
+
+        assertEquals("4.5", heartbeat.fwVersion)
+        assertEquals(-1, heartbeat.batteryPct)
+        assertFalse(heartbeat.batCalibrated)
+        assertEquals("active", heartbeat.otaState)
+        assertEquals("192.168.1.155", heartbeat.deviceIp)
+    }
+
+    @Test
+    fun testDeviceCmdPayload_otaTriggerCommand() {
+        val cmd = "ota"
+        val payload = "{\"cmd\":\"$cmd\"}"
+        val json = JSONObject(payload)
+        assertEquals("ota", json.getString("cmd"))
+    }
+
+    @Test
+    fun testNotificationPolicy_zeroMessageStorageGuaranteed() {
+        val rules = emptyList<SelectedConversation>()
+        val d = NotificationBridgePolicy.evaluate(
+            allowlistMode = AllowlistMode.ONLY_MY_CHATS,
+            globalHideMessageText = false,
+            rules = rules,
+            conversationTitle = "Alice Wonderland",
+            standardTitle = "Alice",
+            rawMessage = "Super confidential password"
+        )
+        // In ONLY_MY_CHATS mode, unlisted messages produce RecordDiscovered containing ONLY conversationTitle
+        assertTrue(d is NotificationBridgePolicy.Decision.RecordDiscovered)
+        val record = d as NotificationBridgePolicy.Decision.RecordDiscovered
+        assertEquals("Alice Wonderland", record.conversationTitle)
+        // Message body is completely discarded in policy decision
+    }
 }

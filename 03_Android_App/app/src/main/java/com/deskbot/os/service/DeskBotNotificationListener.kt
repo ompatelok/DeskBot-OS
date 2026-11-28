@@ -147,19 +147,22 @@ class DeskBotNotificationListener : NotificationListenerService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var consentManager: ConsentManager
     private lateinit var database: DeskBotDatabase
+    private var serviceStartTimeMs: Long = 0L
 
     companion object {
         private const val TAG = "DeskBotNotifBridge"
         const val PKG_WHATSAPP = "com.whatsapp"
         const val PKG_WHATSAPP_BUSINESS = "com.whatsapp.w4b"
         val ALLOWED_PACKAGES = setOf(PKG_WHATSAPP, PKG_WHATSAPP_BUSINESS)
+        const val MAX_NOTIFICATION_AGE_MS = 90_000L // 90 seconds max freshness
     }
 
     override fun onCreate() {
         super.onCreate()
+        serviceStartTimeMs = System.currentTimeMillis()
         consentManager = ConsentManager(applicationContext)
         database = DeskBotDatabase.getDatabase(applicationContext)
-        Log.i(TAG, "DeskBotNotificationListener initialized")
+        Log.i(TAG, "DeskBotNotificationListener initialized at $serviceStartTimeMs")
     }
 
     override fun onDestroy() {
@@ -172,6 +175,20 @@ class DeskBotNotificationListener : NotificationListenerService() {
 
         val packageName = sbn.packageName ?: return
         if (packageName !in ALLOWED_PACKAGES) {
+            return
+        }
+
+        // Anti-backlog gate: discard stale notifications older than 90s
+        val now = System.currentTimeMillis()
+        val postTime = sbn.postTime
+        if (postTime > 0 && (now - postTime) > MAX_NOTIFICATION_AGE_MS) {
+            Log.d(TAG, "Dropping stale WhatsApp notification (${(now - postTime) / 1000}s old)")
+            return
+        }
+
+        // Anti-backlog gate: discard pre-existing notifications sitting in shade before listener started
+        if (postTime > 0 && postTime < serviceStartTimeMs) {
+            Log.d(TAG, "Dropping shade backlog notification posted prior to service launch")
             return
         }
 

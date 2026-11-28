@@ -1,4 +1,4 @@
-﻿# --- Build Artifacts & Caches ---
+# --- Build Artifacts & Caches ---
 build/
 **/build/
 .gradle/

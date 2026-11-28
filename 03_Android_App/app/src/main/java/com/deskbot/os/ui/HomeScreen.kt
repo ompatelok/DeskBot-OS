@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deskbot.os.ConnectionState
 import com.deskbot.os.DeskTask
+import com.deskbot.os.DeviceHeartbeat
 import com.deskbot.os.data.BridgePreferences
 import com.deskbot.os.data.DeskTimetableEvent
 import com.deskbot.os.data.ReminderSettings
@@ -40,6 +41,7 @@ fun HomeScreen(
     isNotifPermissionGranted: Boolean,
     tasks: List<DeskTask>,
     timetableEvents: List<DeskTimetableEvent>,
+    deviceHeartbeat: DeviceHeartbeat? = null,
     onRefreshConnection: () -> Unit,
     onNavigateToBridge: () -> Unit,
     onNavigateToDesk: () -> Unit,
@@ -152,6 +154,19 @@ fun HomeScreen(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Authentic 128x64 OLED display preview showing live hardware face, focus & uncalibrated battery
+            OledPreviewCard(
+                screen = OledPreviewScreen.STATUS,
+                isOnline = isOnline,
+                focusScore = focusScore,
+                posture = posture,
+                batCalibrated = deviceHeartbeat?.batCalibrated ?: false,
+                batteryPct = deviceHeartbeat?.batteryPct ?: -1,
+                showHeaderMeta = false
+            )
         }
 
         // 2. Two Compact Metric Tiles (Eye-Care Cadence & Hydration Streak)

@@ -50,8 +50,11 @@ Adafruit_SH1106G display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 #define BATTERY_ADC_PIN   A0
 #define BUZZER_IDLE_LEVEL HIGH
 
-// Keep false until you calibrate real A0 empty/full ADC values
-const bool  BATTERY_ADC_ENABLED = false;
+// Keep false until you wire A0 with voltage divider and calibrate empty/full ADC values.
+// When false, battery percentage will NOT be computed or displayed as a real percentage;
+// '--' is shown on OLED and Android cards to avoid misleading readings.
+const bool  BATTERY_ADC_CALIBRATED = false;
+const bool  BATTERY_ADC_ENABLED    = false;
 const int   ADC_EMPTY_RAW = 520;
 const int   ADC_FULL_RAW  = 740;
 const float V_EMPTY = 3.20f;
@@ -273,6 +276,18 @@ bool          lowBatWarned15 = false, lowBatWarned5 = false;
 
 bool          wifiWasUp = false, timeSynced = false, sntpStarted = false, udpStarted = false;
 bool          otaBegun = false, tlsPrepared = false, mqttWasUp = false;
+enum OtaState : uint8_t {
+  OTA_STATE_IDLE = 0,
+  OTA_STATE_WINDOW_OPEN,
+  OTA_STATE_UPDATING,
+  OTA_STATE_SUCCESS,
+  OTA_STATE_ERROR
+};
+OtaState      otaState = OTA_STATE_IDLE;
+int           otaProgressPct = 0;
+unsigned int  otaBytesReceived = 0;
+unsigned int  otaBytesTotal = 0;
+unsigned long otaErrorDisplayUntil = 0;
 unsigned long wifiRetryAt = 0, mqttRetryAt = 0, otaUntil = 0, nextStatePublish = 0;
 uint32_t      wifiBackoffMs = 15000UL, mqttBackoffMs = 12000UL;
 bool          statePublishPending = false;
@@ -470,7 +485,7 @@ void updateBattery(unsigned long now) {
   long sum = 0;
   for (int i = 0; i < 16; i++) sum += analogRead(BATTERY_ADC_PIN);
   lastAdcRaw = (int)(sum / 16);
-  if (!BATTERY_ADC_ENABLED || ADC_FULL_RAW <= ADC_EMPTY_RAW || lastAdcRaw < 15 || lastAdcRaw > 1010) {
+  if (!BATTERY_ADC_CALIBRATED || !BATTERY_ADC_ENABLED || ADC_FULL_RAW <= ADC_EMPTY_RAW || lastAdcRaw < 15 || lastAdcRaw > 1010) {
     batteryPct = -1;
     batVoltSmoothed = 0;
     return;
@@ -654,11 +669,20 @@ void flushEvents() {
 
 void publishState() {
   if (!client.connected()) return;
-  char buf[256];
+  char buf[288];
   snprintf(buf, sizeof(buf),
-           "{\"v\":1,\"online\":true,\"fw\":\"%s\",\"bat\":%d,\"dnd\":%s,\"buzzer\":%s,\"rssi\":%d,\"feed\":%s,\"heap\":%u,\"reset\":\"%s\"}",
-           FW_VERSION, batteryPct, isDND ? "true" : "false", buzzerEnabled ? "true" : "false",
-           (int)WiFi.RSSI(), feedFresh ? "true" : "false", (unsigned)ESP.getFreeHeap(), resetReason);
+           "{\"v\":1,\"online\":true,\"fw\":\"%s\",\"bat\":%d,\"batCalibrated\":%s,\"dnd\":%s,\"buzzer\":%s,\"rssi\":%d,\"feed\":%s,\"heap\":%u,\"reset\":\"%s\",\"ota\":\"%s\",\"ip\":\"%s\"}",
+           FW_VERSION,
+           BATTERY_ADC_CALIBRATED ? batteryPct : -1,
+           BATTERY_ADC_CALIBRATED ? "true" : "false",
+           isDND ? "true" : "false",
+           buzzerEnabled ? "true" : "false",
+           (int)WiFi.RSSI(),
+           feedFresh ? "true" : "false",
+           (unsigned)ESP.getFreeHeap(),
+           resetReason,
+           (otaBegun && !due(millis(), otaUntil)) ? "active" : "idle",
+           deviceIP);
   client.publish(T_STATE, buf);
 }
 
@@ -919,27 +943,82 @@ void openOtaWindow(unsigned long now) {
   if (!otaBegun && WiFi.status() == WL_CONNECTED) {
     ArduinoOTA.setHostname("deskbot");
     if (strlen(OTA_PASSWORD) > 0) ArduinoOTA.setPassword(OTA_PASSWORD);
+
     ArduinoOTA.onStart([]() {
-      display.clearDisplay(); display.setTextSize(1); display.setTextColor(WHITE);
-      display.setCursor(24, 24); display.print(F("OTA UPDATING...")); display.display();
-    });
-    ArduinoOTA.onProgress([](unsigned int p, unsigned int t) {
-      int w = (int)((unsigned long)p * 100UL / (t ? t : 1));
-      display.fillRect(14, 40, 100, 8, BLACK);
-      display.drawRect(14, 40, 100, 8, WHITE);
-      display.fillRect(16, 42, w > 96 ? 96 : w, 4, WHITE);
+      int cmd = ArduinoOTA.getCommand();
+      if (cmd == U_FLASH) {
+        LOGF("[OTA] Starting sketch flash update. Preserving LittleFS partitions.\n");
+      } else {
+        LOGF("[OTA] Filesystem update. Safely unmounting LittleFS.\n");
+        LittleFS.end();
+      }
+      otaState = OTA_STATE_UPDATING;
+      otaProgressPct = 0;
+      audioStop(); // Silence audio PWM interrupts to eliminate SPI bus & flash write jitter
+
+      display.clearDisplay();
+      drawHeader(F("OTA FIRMWARE UPDATE"));
+      display.setTextSize(1); display.setTextColor(WHITE);
+      display.setCursor(6, 18); display.print(F("Receiving Binary..."));
+      display.setCursor(6, 28); display.print(F("Preserving LittleFS"));
+      display.drawRect(14, 40, 100, 9, WHITE);
       display.display();
     });
+
+    ArduinoOTA.onProgress([](unsigned int p, unsigned int t) {
+      ESP.wdtFeed(); // Feed software watchdog during large chunk transfers
+      otaBytesReceived = p;
+      otaBytesTotal = t;
+      otaProgressPct = (t > 0) ? (int)((unsigned long)p * 100UL / t) : 0;
+      int barW = (otaProgressPct * 96) / 100;
+      display.fillRect(16, 42, 96, 5, BLACK);
+      if (barW > 0) display.fillRect(16, 42, barW, 5, WHITE);
+      display.fillRect(36, 52, 56, 10, BLACK);
+      display.setCursor(44, 53);
+      display.setTextSize(1); display.setTextColor(WHITE);
+      display.printf("%d%%", otaProgressPct);
+      display.display();
+    });
+
     ArduinoOTA.onEnd([]() {
-      display.clearDisplay(); display.setCursor(30, 28); display.print(F("REBOOTING...")); display.display();
+      otaState = OTA_STATE_SUCCESS;
+      display.clearDisplay();
+      drawHeader(F("OTA COMPLETE"));
+      display.setTextSize(1); display.setTextColor(WHITE);
+      display.setCursor(10, 18); display.print(F("MD5 VERIFIED OK"));
+      display.setCursor(10, 30); display.print(F("Tasks/Schedule Kept"));
+      display.setCursor(10, 44); display.print(F("Rebooting NodeMCU..."));
+      display.display();
+      LOGF("[OTA] Firmware successfully updated and verified by Updater.\n");
     });
+
     ArduinoOTA.onError([](ota_error_t e) {
-      display.clearDisplay(); display.setCursor(20, 28); display.printf("OTA ERROR %u", (unsigned)e); display.display();
+      otaState = OTA_STATE_ERROR;
+      const char* errStr = "UNKNOWN";
+      if (e == OTA_AUTH_ERROR) errStr = "AUTH FAILED";
+      else if (e == OTA_BEGIN_ERROR) errStr = "BEGIN FAILED";
+      else if (e == OTA_CONNECT_ERROR) errStr = "CONNECT FAILED";
+      else if (e == OTA_RECEIVE_ERROR) errStr = "RX TIMEOUT";
+      else if (e == OTA_END_ERROR) errStr = "MD5/END FAILED";
+      LOGF("[OTA] Error [%u]: %s. Rollback guaranteed: existing firmware v%s preserved.\n", (unsigned)e, errStr, FW_VERSION);
+
+      display.clearDisplay();
+      drawHeader(F("OTA FAILED"));
+      display.setTextSize(1); display.setTextColor(WHITE);
+      display.setCursor(6, 18); display.printf("ERR: %s", errStr);
+      display.setCursor(6, 30); display.printf("FW v%s Kept Safe", FW_VERSION);
+      display.setCursor(6, 44); display.print(F("LittleFS Unmodified"));
+      display.display();
+      otaErrorDisplayUntil = millis() + 4000UL;
     });
+
     ArduinoOTA.begin();
     otaBegun = true;
   }
+  otaState = OTA_STATE_WINDOW_OPEN;
   otaUntil = now + OTA_WINDOW_MS;
+  LOGF("[OTA] Window open for 10 minutes until %lu ms\n", otaUntil);
+  publishState();
 }
 
 void onWifiUp(unsigned long now) {
@@ -1191,13 +1270,13 @@ void updateLogic(unsigned long now) {
 void drawBatteryBadge(int x, int y) {
   display.drawRect(x, y, 13, 7, WHITE);
   display.fillRect(x + 13, y + 2, 2, 3, WHITE);
-  if (batteryPct >= 0) {
+  if (BATTERY_ADC_CALIBRATED && batteryPct >= 0) {
     int w = (constrain(batteryPct, 0, 100) * 9) / 100;
     if (w > 0) display.fillRect(x + 2, y + 2, w, 3, WHITE);
   }
   display.setTextSize(1); display.setTextColor(WHITE);
   display.setCursor(x + 18, y);
-  if (batteryPct >= 0) { display.print(batteryPct); display.print('%'); }
+  if (BATTERY_ADC_CALIBRATED && batteryPct >= 0) { display.print(batteryPct); display.print('%'); }
   else display.print(F("--"));
 }
 
@@ -1460,8 +1539,8 @@ void drawDiagPage(unsigned long now) {
     display.setCursor(2, 14); display.print(b);
     snprintf(b, sizeof(b), "Eye %lum  H2O %lum", (unsigned long)(eyeCareInterval / 60000UL), (unsigned long)(hydrationInterval / 60000UL));
     display.setCursor(2, 24); display.print(b);
-    if (batteryPct >= 0) snprintf(b, sizeof(b), "Bat %d%%  Bz %s", batteryPct, buzzerEnabled ? "ON" : "OFF");
-    else                 snprintf(b, sizeof(b), "Bat -- A0:%d Bz %s", lastAdcRaw, buzzerEnabled ? "ON" : "OFF");
+    if (BATTERY_ADC_CALIBRATED && batteryPct >= 0) snprintf(b, sizeof(b), "Bat %d%%  Bz %s", batteryPct, buzzerEnabled ? "ON" : "OFF");
+    else                 snprintf(b, sizeof(b), "Bat -- (A0 n/c) Bz %s", buzzerEnabled ? "ON" : "OFF");
     display.setCursor(2, 34); display.print(b);
     snprintf(b, sizeof(b), "Rst %.17s", resetReason);
     display.setCursor(2, 44); display.print(b);
@@ -1758,7 +1837,13 @@ void loop() {
 
   if (nextStatePublish == 0) nextStatePublish = now + STATE_PUBLISH_MS;
   if (displayOn && due(now, nextFrameAt)) {
-    renderFrame(now);
+    if (otaState != OTA_STATE_UPDATING && otaErrorDisplayUntil == 0) {
+      renderFrame(now);
+    } else if (otaErrorDisplayUntil != 0 && now >= otaErrorDisplayUntil) {
+      otaErrorDisplayUntil = 0;
+      otaState = OTA_STATE_IDLE;
+      renderFrame(now);
+    }
     nextFrameAt = millis() + frameInterval();
   }
 

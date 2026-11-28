@@ -35,9 +35,12 @@ data class PendingMqttMessage(
 data class DeviceHeartbeat(
     val fwVersion: String = "4.5",
     val batteryPct: Int = -1,
+    val batCalibrated: Boolean = false,
     val rssi: Int = 0,
     val isDnd: Boolean = false,
     val buzzerEnabled: Boolean = true,
+    val otaState: String = "idle",
+    val deviceIp: String = "OFFLINE",
     val lastSeenMs: Long = System.currentTimeMillis()
 )
 
@@ -289,19 +292,25 @@ class MqttManager private constructor(context: Context) {
                     val json = JSONObject(payload)
                     val fw = json.optString("fw", json.optString("version", "4.5"))
                     val bat = json.optInt("bat", json.optInt("batteryPct", -1))
+                    val batCalibrated = json.optBoolean("batCalibrated", false)
                     val rssi = json.optInt("rssi", 0)
                     val dnd = json.optBoolean("dnd", _isDndActive.value)
                     val buzzer = json.optBoolean("buzzer", true)
+                    val otaState = json.optString("ota", "idle")
+                    val deviceIp = json.optString("ip", "OFFLINE")
                     _isDndActive.value = dnd
                     _deviceHeartbeat.value = DeviceHeartbeat(
                         fwVersion = fw,
                         batteryPct = bat,
+                        batCalibrated = batCalibrated,
                         rssi = rssi,
                         isDnd = dnd,
                         buzzerEnabled = buzzer,
+                        otaState = otaState,
+                        deviceIp = deviceIp,
                         lastSeenMs = System.currentTimeMillis()
                     )
-                    Log.i(TAG, "Received device state heartbeat on $topic: fw=$fw rssi=$rssi bat=$bat")
+                    Log.i(TAG, "Received device state heartbeat on $topic: fw=$fw rssi=$rssi bat=$bat (calibrated=$batCalibrated) ota=$otaState ip=$deviceIp")
                 } catch (e: Exception) {
                     Log.e(TAG, "Error handling device state packet", e)
                 }
@@ -508,6 +517,10 @@ class MqttManager private constructor(context: Context) {
     fun publishDeviceCmd(command: String) {
         val payload = "{\"cmd\":\"$command\"}"
         enqueueOrPublish(TOPIC_DEVICE_CMD, payload, AWSIotMqttQos.QOS1)
+    }
+
+    fun triggerOtaWindow() {
+        publishDeviceCmd("ota")
     }
 
     fun publishTaskSync(taskPayload: String) {

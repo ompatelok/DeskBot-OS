@@ -136,26 +136,71 @@ gradle.bat testDebugUnitTest assembleDebug
 ### 3.1 Unit Test Execution Log
 ```
 com.deskbot.os.FirmwareContractSyncTest
-  [PASS] testAsciiSanitizer_BasicAscii_Unchanged
-  [PASS] testAsciiSanitizer_NonAsciiCharacters_ReplacedWithQuestionMark
-  [PASS] testAsciiSanitizer_Emojis_Stripped
-  [PASS] testAsciiSanitizer_LengthTruncation_Enforced
-  [PASS] testAsciiSanitizer_CustomNickname_OverridesSender
-  [PASS] testMqttContract_TimetableSyncPayload_ValidJsonStructure
-  [PASS] testMqttContract_TimetableSyncPayload_DayOfWeekValuesValid
-  [PASS] testMqttContract_TimetableSyncPayload_ClearAllEventsStructure
-  [PASS] testMqttContract_TasksSyncPayload_MaxLimitEnforced
-  [PASS] testMqttContract_TasksSyncPayload_ClearAllTasksStructure
-  [PASS] testNotificationBridgePolicy_OnlyMyChatsMode_AllowsOnlyMatches
-  [PASS] testNotificationBridgePolicy_AllChatsMode_AllowsAllNonMuted
-  [PASS] testNotificationBridgePolicy_AllChatsMode_RespectsMutedChats
-  [PASS] testNotificationBridgePolicy_PatternMatchingModes_EvaluatedCorrectly
-  [PASS] testNotificationBridgePolicy_AsciiSanitization_Integrated
+  [PASS] testNotificationPolicy_patternMatchModes
+  [PASS] testLiveNotificationPayload_matchesFirmwareContract
+  [PASS] testNotificationPolicy_zeroMessageStorageGuaranteed
+  [PASS] testNotificationPolicy_allChatsModePreservesNicknamesAndMutes
+  [PASS] testAsciiSanitizer_usesCustomNicknameWhenProvided
+  [PASS] testAsciiSanitizer_truncatesMessageTo38Chars
+  [PASS] testTimetableSyncPayload_clearPayload
+  [PASS] testAsciiSanitizer_normalizesAccentedLatin
+  [PASS] testDeviceCmdPayload_otaTriggerCommand
+  [PASS] testAsciiSanitizer_truncatesSenderTo15Chars
+  [PASS] testAsciiSanitizer_stripsEmojisAndNonAscii
+  [PASS] testTimetableSyncPayload_matchesFirmwareContract
+  [PASS] testNotificationPolicy_onlyMyChatsMode
+  [PASS] testDeviceHeartbeat_uncalibratedBatteryAndOtaPayload
+  [PASS] testTasksSyncPayload_clearPayload
+  [PASS] testTasksSyncPayload_matchesFirmwareContract
+  [PASS] testAsciiSanitizer_normalizesSmartQuotesAndDashes
+  [PASS] testAsciiSanitizer_fallbacksForEmptyOrBlank
 
-BUILD SUCCESSFUL in 3s
-15 tests completed, 0 failed, 0 skipped.
+BUILD SUCCESSFUL in 1m 45s
+18 tests completed, 0 failed, 0 skipped.
 ```
 
 ### 3.2 Binary Output
 - **Debug APK Location:** `03_Android_App/app/build/outputs/apk/debug/app-debug.apk`
-- **Build Status:** Verified compilation with zero warnings on Gradle 8.7 and JDK 17.
+- **Build Status:** Verified compilation with exit code 0 (`BUILD SUCCESSFUL in 48s`) on Gradle 8.7 and JDK 17.
+
+---
+
+## 4. Manual Firmware Flashing & Android Installation Steps
+
+### 4.1 ESP8266 Firmware Build & Flash (`DeskBot_Final.ino`)
+1. **Toolchain Requirements:**
+   - Arduino IDE 2.x or Arduino CLI (`arduino-cli`).
+   - Board Package: `esp8266 by ESP8266 Community` (v3.1.2 recommended).
+   - Core Libraries: `Adafruit_SH110X`, `Adafruit_GFX`, `PubSubClient`, `ArduinoJson` (v6.x), `ArduinoOTA`, `LittleFS`.
+2. **Board Configuration:**
+   - Board: `NodeMCU 1.0 (ESP-12E Module)`
+   - CPU Frequency: `80 MHz` (or `160 MHz`)
+   - Flash Size: `4MB (FS:1MB OTA:~1019KB)` (Crucial: 2-bank flash layout ensures OTA safety and preserves LittleFS partitions)
+   - Upload Speed: `921600` (or `115200` for baseline stability)
+3. **Flashing Over USB / Serial:**
+   - Connect NodeMCU via USB data cable to computer.
+   - Select corresponding COM port.
+   - Click **Upload** (or run `arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 ... && arduino-cli upload ...`).
+4. **Flashing Over-the-Air (OTA):**
+   - In Android App: Navigate to `Settings` sheet -> `DEVICE DIAGNOSTICS & OTA` -> tap `TRIGGER OTA UPDATE WINDOW (10 MIN)`.
+   - NodeMCU receives command over MQTT, sets hostname to `deskbot`, and opens port 8266.
+   - In Arduino IDE: Select network port `deskbot at <ip>` under Ports.
+   - Click **Upload**. OLED displays `OTA FIRMWARE UPDATE` with live progress bar.
+   - In case of network interruption or failure, NodeMCU displays `OTA FAILED: <reason>` and rolls back automatically, keeping current firmware v4.5 and LittleFS files intact!
+
+### 4.2 Android APK Assemble & Installation (`03_Android_App`)
+1. **Compilation:**
+   ```bash
+   cd "D:\Marwadi University (D)\DeskBot\03_Android_App"
+   gradle.bat assembleDebug
+   ```
+2. **Installation to Connected Device:**
+   ```bash
+   adb install -r app/build/outputs/apk/debug/app-debug.apk
+   ```
+3. **Permissions & Onboarding:**
+   - Launch DeskBot OS on Android device.
+   - Follow the 3-step tactile onboarding flow.
+   - Grant Notification Access for `DeskBot OS` in system settings.
+   - Select preferred allowlist mode (`ONLY MY CHATS` recommended).
+   - Real-time WhatsApp forwarding and bi-directional task/timetable sync are immediately active.

@@ -525,7 +525,13 @@ fun MainAppContainer(
                                 ) {
                                     DotMatrixChip(
                                         text = if (isOnline) {
-                                            "ONLINE · FW ${deviceHeartbeat?.fwVersion ?: "4.5"}"
+                                            val fw = deviceHeartbeat?.fwVersion ?: "4.5"
+                                            val bat = if (deviceHeartbeat?.batCalibrated == true && (deviceHeartbeat?.batteryPct ?: -1) >= 0) {
+                                                " · ${deviceHeartbeat?.batteryPct}%"
+                                            } else {
+                                                ""
+                                            }
+                                            "ONLINE · FW $fw$bat"
                                         } else {
                                             "STANDALONE"
                                         },
@@ -629,6 +635,7 @@ fun MainAppContainer(
                             isNotifPermissionGranted = isNotifPermissionGranted,
                             tasks = tasks,
                             timetableEvents = timetableEvents,
+                            deviceHeartbeat = deviceHeartbeat,
                             onRefreshConnection = {
                                 mqttManager.forceReconnect()
                                 Toast.makeText(context, "Refreshing telemetry...", Toast.LENGTH_SHORT).show()
@@ -821,7 +828,12 @@ fun MainAppContainer(
                                 mqttManager.publishDeviceCmd(if (high) "contrast_high" else "contrast_low")
                             },
                             onRedoSetup = { forceRedoOnboarding = true },
-                            onOpenPrivacyPolicy = { showPrivacyPolicyDialog = true }
+                            onOpenPrivacyPolicy = { showPrivacyPolicyDialog = true },
+                            deviceHeartbeat = deviceHeartbeat,
+                            onTriggerOta = {
+                                mqttManager.triggerOtaWindow()
+                                Toast.makeText(context, "OTA 10m window requested on DeskBot", Toast.LENGTH_SHORT).show()
+                            }
                         )
                     }
 

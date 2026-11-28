@@ -352,7 +352,9 @@ fun SettingsBottomSheet(
     onToggleDnd: (Boolean) -> Unit,
     onToggleContrast: (Boolean) -> Unit,
     onRedoSetup: () -> Unit,
-    onOpenPrivacyPolicy: () -> Unit
+    onOpenPrivacyPolicy: () -> Unit,
+    deviceHeartbeat: DeviceHeartbeat? = null,
+    onTriggerOta: () -> Unit = {}
 ) {
     var highContrast by remember { mutableStateOf(false) }
 
@@ -458,6 +460,67 @@ fun SettingsBottomSheet(
                             checkedTrackColor = DotMatrixColors.Accent
                         )
                     )
+                }
+            }
+
+            Text("DEVICE DIAGNOSTICS & OTA", style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.Accent))
+
+            DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("FIRMWARE VERSION", style = DotMatrixType.RowMeta)
+                    Text("v${deviceHeartbeat?.fwVersion ?: "4.5"}", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Accent))
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("BATTERY TELEMETRY", style = DotMatrixType.RowMeta)
+                    val batText = if (deviceHeartbeat?.batCalibrated == true && (deviceHeartbeat?.batteryPct ?: -1) >= 0) {
+                        "${deviceHeartbeat?.batteryPct}%"
+                    } else {
+                        "-- (A0 not wired yet)"
+                    }
+                    Text(batText, style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.TextSecondary))
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("DEVICE IP (LAN)", style = DotMatrixType.RowMeta)
+                    Text(deviceHeartbeat?.deviceIp?.ifEmpty { "OFFLINE" } ?: "OFFLINE", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.TextPrimary))
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("OTA UPDATE WINDOW", style = DotMatrixType.RowMeta)
+                    val otaActive = deviceHeartbeat?.otaState == "active"
+                    Text(
+                        if (otaActive) "LISTENING (10m window)" else "IDLE",
+                        style = DotMatrixType.RowTitle.copy(color = if (otaActive) DotMatrixColors.Ok else DotMatrixColors.Warn)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OledPreviewCard(
+                    screen = OledPreviewScreen.OTA,
+                    otaState = deviceHeartbeat?.otaState ?: "idle",
+                    otaProgress = 100,
+                    otaVersion = deviceHeartbeat?.fwVersion ?: "4.5",
+                    deviceIp = deviceHeartbeat?.deviceIp ?: "OFFLINE",
+                    isOnline = true,
+                    showHeaderMeta = false
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Button(
+                    onClick = onTriggerOta,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(DotMatrixSpacing.PrimaryButtonHeight),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DotMatrixColors.Accent,
+                        contentColor = DotMatrixColors.OnAccent
+                    )
+                ) {
+                    Text("TRIGGER OTA UPDATE WINDOW (10 MIN)", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.OnAccent))
                 }
             }
 

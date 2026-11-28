@@ -5,8 +5,8 @@
 SYSTEM:         DeskBot OS — Companion App & Cyber-Physical Terminal Sync Status
 FIRMWARE:       v4.5 (DeskBot_Final.ino)
 ANDROID APP:    v4.5 / Room Database v9 (03_Android_App)
-DATE:           November 25, 2026
-STATUS:         FULLY SYNCHRONIZED & TEST-VERIFIED (15/15 UNIT TESTS PASSING)
+DATE:           November 28, 2026
+STATUS:         FULLY SYNCHRONIZED & TEST-VERIFIED (18/18 UNIT TESTS PASSING)
 ====================================================================================================
 ```
 
@@ -81,28 +81,31 @@ The interface contracts between the **Android Companion Application (`03_Android
 ## 5. Verification Test Suite Results
 
 ```
-Testing started at 13:30 ...
+Testing started at 23:49 ...
 > Task :app:testDebugUnitTest
 
 com.deskbot.os.FirmwareContractSyncTest
-  [PASS] testAsciiSanitizer_BasicAscii_Unchanged
-  [PASS] testAsciiSanitizer_NonAsciiCharacters_ReplacedWithQuestionMark
-  [PASS] testAsciiSanitizer_Emojis_Stripped
-  [PASS] testAsciiSanitizer_LengthTruncation_Enforced
-  [PASS] testAsciiSanitizer_CustomNickname_OverridesSender
-  [PASS] testMqttContract_TimetableSyncPayload_ValidJsonStructure
-  [PASS] testMqttContract_TimetableSyncPayload_DayOfWeekValuesValid
-  [PASS] testMqttContract_TimetableSyncPayload_ClearAllEventsStructure
-  [PASS] testMqttContract_TasksSyncPayload_MaxLimitEnforced
-  [PASS] testMqttContract_TasksSyncPayload_ClearAllTasksStructure
-  [PASS] testNotificationBridgePolicy_OnlyMyChatsMode_AllowsOnlyMatches
-  [PASS] testNotificationBridgePolicy_AllChatsMode_AllowsAllNonMuted
-  [PASS] testNotificationBridgePolicy_AllChatsMode_RespectsMutedChats
-  [PASS] testNotificationBridgePolicy_PatternMatchingModes_EvaluatedCorrectly
-  [PASS] testNotificationBridgePolicy_AsciiSanitization_Integrated
+  [PASS] testNotificationPolicy_patternMatchModes
+  [PASS] testLiveNotificationPayload_matchesFirmwareContract
+  [PASS] testNotificationPolicy_zeroMessageStorageGuaranteed
+  [PASS] testNotificationPolicy_allChatsModePreservesNicknamesAndMutes
+  [PASS] testAsciiSanitizer_usesCustomNicknameWhenProvided
+  [PASS] testAsciiSanitizer_truncatesMessageTo38Chars
+  [PASS] testTimetableSyncPayload_clearPayload
+  [PASS] testAsciiSanitizer_normalizesAccentedLatin
+  [PASS] testDeviceCmdPayload_otaTriggerCommand
+  [PASS] testAsciiSanitizer_truncatesSenderTo15Chars
+  [PASS] testAsciiSanitizer_stripsEmojisAndNonAscii
+  [PASS] testTimetableSyncPayload_matchesFirmwareContract
+  [PASS] testNotificationPolicy_onlyMyChatsMode
+  [PASS] testDeviceHeartbeat_uncalibratedBatteryAndOtaPayload
+  [PASS] testTasksSyncPayload_clearPayload
+  [PASS] testTasksSyncPayload_matchesFirmwareContract
+  [PASS] testAsciiSanitizer_normalizesSmartQuotesAndDashes
+  [PASS] testAsciiSanitizer_fallbacksForEmptyOrBlank
 
-BUILD SUCCESSFUL in 2s
-15 tests completed, 0 failed, 0 skipped.
+BUILD SUCCESSFUL in 1m 45s
+18 tests completed, 0 failed, 0 skipped.
 ```
 
 ---

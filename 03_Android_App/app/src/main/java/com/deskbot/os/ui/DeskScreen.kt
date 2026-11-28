@@ -125,6 +125,16 @@ fun DeskScreen(
                 )
             }
 
+            // Hardware-matched 128x64 OLED display preview for active mode
+            OledPreviewCard(
+                screen = if (selectedTab == DeskTab.TASKS) OledPreviewScreen.TASKS else OledPreviewScreen.TIMETABLE,
+                isOnline = isOnline,
+                tasks = tasks,
+                timetableEvents = timetableEvents,
+                batCalibrated = false,
+                batteryPct = -1
+            )
+
             if (selectedTab == DeskTab.TASKS) {
                 if (tasks.isEmpty()) {
                     DotMatrixCard {

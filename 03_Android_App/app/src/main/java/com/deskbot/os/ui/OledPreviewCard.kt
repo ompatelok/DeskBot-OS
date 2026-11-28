@@ -16,6 +16,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.deskbot.os.DeskTask
+import com.deskbot.os.data.DeskTimetableEvent
 
 enum class OledPreviewMode {
     SAMPLE,
@@ -23,19 +25,49 @@ enum class OledPreviewMode {
     HIDDEN_TEXT
 }
 
+enum class OledPreviewScreen {
+    NOTIF,
+    STATUS,
+    TASKS,
+    TIMETABLE,
+    OTA
+}
+
 /**
  * Pixel-Exact 128x64 Monochrome OLED Preview Card.
- * Mirrors ESP8266 DeskBot v4.5 `drawNotifOverlay()` using a 6x8 character cell (5x7 glyph + 1px gap),
- * 15-char sender truncation, 2x20-char wrapped message body, and `#EAF6FF` lit pixels inside a `#12151A` bezel.
+ * Mirrors ESP8266 DeskBot v4.5 SH1106 display screens using a 6x8 character cell (5x7 glyph + 1px gap),
+ * lit pixels (#EAF6FF) inside a #12151A bezel, and 40% dimming when offline.
+ *
+ * Supports accurate previews for:
+ * 1. [OledPreviewScreen.NOTIF]: Filtered WhatsApp notifications with custom nicknames and timeouts.
+ * 2. [OledPreviewScreen.STATUS]: Live posture, focus score, and uncalibrated battery indicator (--).
+ * 3. [OledPreviewScreen.TASKS]: Active tasks list (up to 6, 4 per page, completed checkboxes).
+ * 4. [OledPreviewScreen.TIMETABLE]: Class/routine timetable events with time clocks and countdowns.
+ * 5. [OledPreviewScreen.OTA]: Real-time firmware OTA flashing progress bar and safety recovery state.
  */
 @Composable
 fun OledPreviewCard(
-    sender: String,
-    message: String,
-    mode: OledPreviewMode,
-    isOnline: Boolean,
+    screen: OledPreviewScreen = OledPreviewScreen.NOTIF,
+    sender: String = "WhatsApp",
+    message: String = "New message",
+    mode: OledPreviewMode = OledPreviewMode.SAMPLE,
+    isOnline: Boolean = true,
     hasNickname: Boolean = false,
     queueExtra: Int = 0,
+    // Status screen parameters
+    focusScore: Int = 100,
+    posture: String = "Good Posture",
+    batCalibrated: Boolean = false,
+    batteryPct: Int = -1,
+    // Tasks screen parameters
+    tasks: List<DeskTask> = emptyList(),
+    // Timetable screen parameters
+    timetableEvents: List<DeskTimetableEvent> = emptyList(),
+    // OTA screen parameters
+    otaState: String = "idle",
+    otaProgress: Int = 100,
+    otaVersion: String = "4.5",
+    deviceIp: String = "192.168.1.55",
     modifier: Modifier = Modifier,
     showHeaderMeta: Boolean = true
 ) {
@@ -53,10 +85,16 @@ fun OledPreviewCard(
         wrapTwoLines20(displayMessage)
     }
 
-    val modeLabel = when (mode) {
-        OledPreviewMode.SAMPLE -> "SAMPLE"
-        OledPreviewMode.EDITING -> "EDITING"
-        OledPreviewMode.HIDDEN_TEXT -> "HIDDEN TEXT"
+    val modeLabel = when (screen) {
+        OledPreviewScreen.NOTIF -> when (mode) {
+            OledPreviewMode.SAMPLE -> "NOTIF · SAMPLE"
+            OledPreviewMode.EDITING -> "NOTIF · EDITING"
+            OledPreviewMode.HIDDEN_TEXT -> "NOTIF · MASKED"
+        }
+        OledPreviewScreen.STATUS -> "STATUS · HUD"
+        OledPreviewScreen.TASKS -> "TASKS · LIVE"
+        OledPreviewScreen.TIMETABLE -> "TIMETABLE · LIVE"
+        OledPreviewScreen.OTA -> if (otaState == "active") "OTA · FLASHING" else "OTA · IDLE"
     }
 
     Column(
@@ -114,22 +152,59 @@ fun OledPreviewCard(
                 val cellW = size.width / cols
                 val cellH = size.height / rows
                 val cellSize = minOf(cellW, cellH)
-                // Mirror 1.6dp lit pixel inside 2dp cell -> 0.80f fill ratio per pixel
                 val litRatio = 0.80f
                 val pixelSize = cellSize * litRatio
                 val offset = (cellSize - pixelSize) / 2f
 
                 val buffer = BooleanArray(cols * rows)
-                renderFirmwareNotifFrame(
-                    buffer = buffer,
-                    cols = cols,
-                    rows = rows,
-                    source = "WhatsApp",
-                    sender = displaySender,
-                    line1 = line1,
-                    line2 = line2,
-                    queueExtra = queueExtra
-                )
+
+                when (screen) {
+                    OledPreviewScreen.NOTIF -> renderFirmwareNotifFrame(
+                        buffer = buffer,
+                        cols = cols,
+                        rows = rows,
+                        source = "WhatsApp",
+                        sender = displaySender,
+                        line1 = line1,
+                        line2 = line2,
+                        queueExtra = queueExtra
+                    )
+                    OledPreviewScreen.STATUS -> renderFirmwareStatusFrame(
+                        buffer = buffer,
+                        cols = cols,
+                        rows = rows,
+                        focusScore = focusScore,
+                        posture = posture,
+                        batCalibrated = batCalibrated,
+                        batteryPct = batteryPct
+                    )
+                    OledPreviewScreen.TASKS -> renderFirmwareTasksFrame(
+                        buffer = buffer,
+                        cols = cols,
+                        rows = rows,
+                        tasks = tasks,
+                        isOnline = isOnline,
+                        batCalibrated = batCalibrated,
+                        batteryPct = batteryPct
+                    )
+                    OledPreviewScreen.TIMETABLE -> renderFirmwareTimetableFrame(
+                        buffer = buffer,
+                        cols = cols,
+                        rows = rows,
+                        timetableEvents = timetableEvents,
+                        batCalibrated = batCalibrated,
+                        batteryPct = batteryPct
+                    )
+                    OledPreviewScreen.OTA -> renderFirmwareOtaFrame(
+                        buffer = buffer,
+                        cols = cols,
+                        rows = rows,
+                        progressPct = otaProgress,
+                        otaState = otaState,
+                        fwVersion = otaVersion,
+                        deviceIp = deviceIp
+                    )
+                }
 
                 val unlitColor = Color(0xFF0A0D12)
                 val litColor = DotMatrixColors.OledLit
@@ -224,16 +299,7 @@ internal fun wrapTwoLines20(s: String): Pair<String, String> {
     return l1 to l2
 }
 
-private fun renderFirmwareNotifFrame(
-    buffer: BooleanArray,
-    cols: Int,
-    rows: Int,
-    source: String,
-    sender: String,
-    line1: String,
-    line2: String,
-    queueExtra: Int
-) {
+private class OledRaster(val buffer: BooleanArray, val cols: Int, val rows: Int) {
     fun setPx(x: Int, y: Int, on: Boolean = true) {
         if (x in 0 until cols && y in 0 until rows) {
             buffer[y * cols + x] = on
@@ -250,6 +316,13 @@ private fun renderFirmwareNotifFrame(
 
     fun fillRect(x: Int, y: Int, w: Int, h: Int, on: Boolean = true) {
         for (dy in 0 until h) drawHLine(x, y + dy, w, on)
+    }
+
+    fun drawRect(x: Int, y: Int, w: Int, h: Int, on: Boolean = true) {
+        drawHLine(x, y, w, on)
+        drawHLine(x, y + h - 1, w, on)
+        drawVLine(x, y, h, on)
+        drawVLine(x + w - 1, y, h, on)
     }
 
     fun drawChar(x: Int, y: Int, ch: Char, on: Boolean = true) {
@@ -271,37 +344,214 @@ private fun renderFirmwareNotifFrame(
         for (ch in text) {
             if (cx + 5 > cols) break
             drawChar(cx, y, ch, on)
-            cx += 6 // 5x7 glyph + 1px gap
+            cx += 6
         }
     }
 
-    // Outer frame (simplified rounded rect 0,0..127,63)
-    drawHLine(2, 0, 124)
-    drawHLine(2, 63, 124)
-    drawVLine(0, 2, 60)
-    drawVLine(127, 2, 60)
-    setPx(1, 1); setPx(126, 1); setPx(1, 62); setPx(126, 62)
-
-    // Inverted top banner
-    fillRect(1, 1, 126, 13, true)
-    drawText(5, 4, source, on = false)
-    if (queueExtra > 0) {
-        val q = "+$queueExtra"
-        drawText(124 - q.length * 6, 4, q, on = false)
+    fun drawBatteryBadge(x: Int, y: Int, batCalibrated: Boolean, batteryPct: Int) {
+        drawRect(x, y, 13, 7, true)
+        fillRect(x + 13, y + 2, 2, 3, true)
+        if (batCalibrated && batteryPct >= 0) {
+            val w = (batteryPct.coerceIn(0, 100) * 9) / 100
+            if (w > 0) fillRect(x + 2, y + 2, w, 3, true)
+            drawText(x + 18, y, "$batteryPct%", true)
+        } else {
+            // Uncalibrated / A0 disconnected: show '--'
+            drawText(x + 18, y, "--", true)
+        }
     }
 
-    // Sender (1-15 chars)
-    drawText(5, 18, sender, on = true)
-    drawHLine(4, 28, 120, true)
+    fun drawHeader(title: String, batCalibrated: Boolean, batteryPct: Int) {
+        drawText(4, 1, title, on = true)
+        drawBatteryBadge(84, 1, batCalibrated, batteryPct)
+        drawHLine(0, 10, cols, true)
+    }
+}
+
+private fun renderFirmwareNotifFrame(
+    buffer: BooleanArray,
+    cols: Int,
+    rows: Int,
+    source: String,
+    sender: String,
+    line1: String,
+    line2: String,
+    queueExtra: Int
+) {
+    val r = OledRaster(buffer, cols, rows)
+    // Outer frame
+    r.drawHLine(2, 0, 124)
+    r.drawHLine(2, 63, 124)
+    r.drawVLine(0, 2, 60)
+    r.drawVLine(127, 2, 60)
+    r.setPx(1, 1); r.setPx(126, 1); r.setPx(1, 62); r.setPx(126, 62)
+
+    // Inverted top banner
+    r.fillRect(1, 1, 126, 13, true)
+    r.drawText(5, 4, source, on = false)
+    if (queueExtra > 0) {
+        val q = "+$queueExtra"
+        r.drawText(124 - q.length * 6, 4, q, on = false)
+    }
+
+    // Sender
+    r.drawText(5, 18, sender, on = true)
+    r.drawHLine(4, 28, 120, true)
 
     // 2x20 wrapped message
-    drawText(5, 32, line1, on = true)
+    r.drawText(5, 32, line1, on = true)
     if (line2.isNotEmpty()) {
-        drawText(5, 43, line2, on = true)
+        r.drawText(5, 43, line2, on = true)
     }
 
     // Timeout progress bar at bottom
-    fillRect(5, 58, 92, 2, true)
+    r.fillRect(5, 58, 92, 2, true)
+}
+
+private fun renderFirmwareStatusFrame(
+    buffer: BooleanArray,
+    cols: Int,
+    rows: Int,
+    focusScore: Int,
+    posture: String,
+    batCalibrated: Boolean,
+    batteryPct: Int
+) {
+    val r = OledRaster(buffer, cols, rows)
+    r.drawHeader("DESKBOT OS", batCalibrated, batteryPct)
+
+    // Animated / fluid face in center (eye centers at 40,28 and 88,28)
+    val isSlouch = posture.contains("Slouch", ignoreCase = true)
+    val isPhone = posture.contains("Phone", ignoreCase = true)
+
+    if (isSlouch) {
+        // Angry eyebrows + sharp eyes
+        r.drawHLine(32, 22, 16, true)
+        r.drawHLine(80, 22, 16, true)
+        r.drawRect(34, 26, 12, 8, true)
+        r.drawRect(82, 26, 12, 8, true)
+        r.drawHLine(52, 44, 24, true)
+    } else if (isPhone) {
+        // Distracted eyes looking sideways
+        r.drawRect(34, 24, 12, 12, true)
+        r.fillRect(42, 27, 4, 6, true)
+        r.drawRect(82, 24, 12, 12, true)
+        r.fillRect(90, 27, 4, 6, true)
+        r.drawHLine(56, 44, 16, true)
+    } else {
+        // Good posture fluid smile
+        r.drawRect(34, 24, 14, 12, true)
+        r.fillRect(39, 28, 4, 4, true)
+        r.drawRect(80, 24, 14, 12, true)
+        r.fillRect(85, 28, 4, 4, true)
+        r.drawHLine(52, 43, 24, true)
+        r.setPx(51, 42); r.setPx(76, 42)
+    }
+
+    // Bottom telemetry line
+    r.drawText(4, 54, "FOCUS $focusScore%", on = true)
+    val postTag = when {
+        isSlouch -> "SLOUCH"
+        isPhone -> "PHONE"
+        posture.contains("Drowsy", ignoreCase = true) -> "DROWSY"
+        else -> "GOOD"
+    }
+    r.drawText(82, 54, postTag, on = true)
+}
+
+private fun renderFirmwareTasksFrame(
+    buffer: BooleanArray,
+    cols: Int,
+    rows: Int,
+    tasks: List<DeskTask>,
+    isOnline: Boolean,
+    batCalibrated: Boolean,
+    batteryPct: Int
+) {
+    val r = OledRaster(buffer, cols, rows)
+    r.drawHeader(if (isOnline) "TASKS" else "TASKS (SAVED)", batCalibrated, batteryPct)
+
+    if (tasks.isEmpty()) {
+        r.drawText(16, 28, "No tasks synced", on = true)
+        return
+    }
+
+    // Up to 4 tasks shown on first page (matches firmware drawTasksPage)
+    val displayTasks = tasks.take(4)
+    displayTasks.forEachIndexed { idx, task ->
+        val y = 14 + idx * 11
+        r.drawRect(2, y, 7, 7, true)
+        if (task.isCompleted) {
+            r.fillRect(4, y + 2, 3, 3, true)
+        }
+        val tTitle = task.title.take(15)
+        r.drawText(13, y, tTitle, on = true)
+        if (task.isCompleted) {
+            r.drawHLine(13, y + 3, minOf(tTitle.length * 6, 88), true)
+        }
+        val tCat = task.category.take(3).uppercase()
+        r.drawText(108, y, tCat, on = true)
+    }
+
+    if (tasks.size > 4) {
+        // Page dots indicator at bottom right
+        r.fillRect(112, 59, 3, 3, true)
+        r.drawRect(118, 59, 3, 3, true)
+    }
+}
+
+private fun renderFirmwareTimetableFrame(
+    buffer: BooleanArray,
+    cols: Int,
+    rows: Int,
+    timetableEvents: List<DeskTimetableEvent>,
+    batCalibrated: Boolean,
+    batteryPct: Int
+) {
+    val r = OledRaster(buffer, cols, rows)
+    r.drawHeader("TIMETABLE", batCalibrated, batteryPct)
+
+    // Inner rounded container (matching firmware drawTimetablePage)
+    r.drawRect(2, 14, 124, 47, true)
+
+    val activeEvent = timetableEvents.firstOrNull { it.isEnabled }
+    if (activeEvent == null) {
+        r.drawText(14, 28, "No synced events", on = true)
+        r.drawText(14, 42, "0 items on DeskBot", on = true)
+    } else {
+        r.drawText(8, 19, activeEvent.title.take(19), on = true)
+        r.drawHLine(6, 30, 116, true)
+        val clockStr = "%02d:%02d".format(activeEvent.hour, activeEvent.minute)
+        r.drawText(8, 38, clockStr, on = true)
+        val countStr = "${timetableEvents.size} events"
+        r.drawText(68, 42, countStr, on = true)
+    }
+}
+
+private fun renderFirmwareOtaFrame(
+    buffer: BooleanArray,
+    cols: Int,
+    rows: Int,
+    progressPct: Int,
+    otaState: String,
+    fwVersion: String,
+    deviceIp: String
+) {
+    val r = OledRaster(buffer, cols, rows)
+    r.drawHeader("OTA FIRMWARE UPDATE", false, -1)
+
+    r.drawText(6, 16, "Receiving Binary...", on = true)
+    r.drawText(6, 26, "Preserving LittleFS", on = true)
+
+    // Progress bar outline at (14, 38, 100, 9)
+    r.drawRect(14, 38, 100, 9, true)
+    val barW = (progressPct.coerceIn(0, 100) * 96) / 100
+    if (barW > 0) {
+        r.fillRect(16, 40, barW, 5, true)
+    }
+
+    val pctStr = "$progressPct%"
+    r.drawText(48, 51, pctStr, on = true)
 }
 
 /**

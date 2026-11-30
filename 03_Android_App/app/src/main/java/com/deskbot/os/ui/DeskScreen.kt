@@ -12,6 +12,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,6 +49,7 @@ fun DeskScreen(
     onToggleTimetableEvent: (DeskTimetableEvent, Boolean) -> Unit,
     onDeleteTimetableEvent: (DeskTimetableEvent) -> Unit,
     onClearTimetable: () -> Unit,
+    showPixelGrid: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableStateOf(DeskTab.TASKS) }
@@ -132,7 +135,8 @@ fun DeskScreen(
                 tasks = tasks,
                 timetableEvents = timetableEvents,
                 batCalibrated = false,
-                batteryPct = -1
+                batteryPct = -1,
+                showPixelGrid = showPixelGrid
             )
 
             if (selectedTab == DeskTab.TASKS) {
@@ -165,11 +169,16 @@ fun DeskScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    val checkboxBgColor by animateColorAsState(
+                                        targetValue = if (task.isCompleted) DotMatrixColors.Ok else DotMatrixColors.Raised,
+                                        animationSpec = tween(durationMillis = 200),
+                                        label = "checkboxBg"
+                                    )
                                     Checkbox(
                                         checked = task.isCompleted,
                                         onCheckedChange = { checked -> onToggleTask(task, checked) },
                                         colors = CheckboxDefaults.colors(
-                                            checkedColor = DotMatrixColors.Accent,
+                                            checkedColor = checkboxBgColor,
                                             checkmarkColor = DotMatrixColors.OnAccent,
                                             uncheckedColor = DotMatrixColors.HairlineStrong
                                         )
@@ -310,6 +319,7 @@ fun DeskScreen(
         }
 
         // Floating + ADD action above bottom nav bar
+        val tasksAtLimit = selectedTab == DeskTab.TASKS && tasks.size >= 6
         Button(
             onClick = {
                 if (selectedTab == DeskTab.TASKS) {
@@ -329,6 +339,7 @@ fun DeskScreen(
                     showTimetableSheet = true
                 }
             },
+            enabled = !tasksAtLimit,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -337,14 +348,22 @@ fun DeskScreen(
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = DotMatrixColors.Accent,
-                contentColor = DotMatrixColors.OnAccent
+                contentColor = DotMatrixColors.OnAccent,
+                disabledContainerColor = DotMatrixColors.Raised,
+                disabledContentColor = DotMatrixColors.TextSecondary
             )
         ) {
             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (selectedTab == DeskTab.TASKS) "ADD TASK" else "ADD EVENT",
-                style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.OnAccent)
+                text = when {
+                    tasksAtLimit -> "6/6 LIMIT REACHED"
+                    selectedTab == DeskTab.TASKS -> "ADD TASK"
+                    else -> "ADD EVENT"
+                },
+                style = DotMatrixType.ChipLabel.copy(
+                    color = if (tasksAtLimit) DotMatrixColors.TextSecondary else DotMatrixColors.OnAccent
+                )
             )
         }
     }
@@ -380,6 +399,17 @@ fun DeskScreen(
                         focusedBorderColor = DotMatrixColors.Accent,
                         unfocusedBorderColor = DotMatrixColors.Hairline
                     ),
+                    isError = titleInput.length >= 23,
+                    supportingText = {
+                        if (titleInput.length >= 23) {
+                            Text(
+                                text = "${titleInput.length}/23 · MAX LENGTH",
+                                style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.Bad)
+                            )
+                        } else {
+                            Text("${titleInput.length}/23", style = DotMatrixType.RowMeta)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
@@ -393,6 +423,17 @@ fun DeskScreen(
                         focusedBorderColor = DotMatrixColors.Accent,
                         unfocusedBorderColor = DotMatrixColors.Hairline
                     ),
+                    isError = categoryInput.length >= 7,
+                    supportingText = {
+                        if (categoryInput.length >= 7) {
+                            Text(
+                                text = "${categoryInput.length}/7 · MAX LENGTH",
+                                style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.Bad)
+                            )
+                        } else {
+                            Text("${categoryInput.length}/7", style = DotMatrixType.RowMeta)
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )

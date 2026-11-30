@@ -5,13 +5,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.deskbot.os.data.DailySummaryEntity
 import com.deskbot.os.data.PostureEntity
@@ -30,6 +34,7 @@ fun ReportScreen(
     dailySummaries: List<DailySummaryEntity>,
     hydrationStreak: Int,
     waterCountToday: Int,
+    latencyMs: Long = -1L,
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableStateOf(ReportTab.TODAY) }
@@ -207,6 +212,90 @@ fun ReportScreen(
                     }
                 }
             }
+        }
+
+        // Transport Latency Card
+        DotMatrixCard {
+            Text("TRANSPORT", style = DotMatrixType.SectionTitle)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = if (latencyMs > 0) "${latencyMs}ms" else "--ms",
+                        style = DotMatrixType.TelemetryValue.copy(
+                            color = when {
+                                latencyMs <= 0 -> DotMatrixColors.OfflineTint
+                                latencyMs > 300 -> DotMatrixColors.Warn
+                                else -> DotMatrixColors.Ok
+                            }
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text("AWS MQTT PUBLISH LATENCY", style = DotMatrixType.RowMeta)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(DotMatrixColors.Raised)
+                        .border(1.dp, DotMatrixColors.Hairline, RoundedCornerShape(50))
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = when {
+                            latencyMs <= 0 -> "OFFLINE"
+                            latencyMs < 150 -> "FAST"
+                            latencyMs < 300 -> "GOOD"
+                            else -> "SLOW"
+                        },
+                        style = DotMatrixType.ChipLabel.copy(
+                            color = when {
+                                latencyMs <= 0 -> DotMatrixColors.OfflineTint
+                                latencyMs < 150 -> DotMatrixColors.Ok
+                                latencyMs < 300 -> DotMatrixColors.Accent
+                                else -> DotMatrixColors.Warn
+                            }
+                        )
+                    )
+                }
+            }
+        }
+
+        // Export Summary Button (Intent.ACTION_SEND text/plain, zero DB writes)
+        val context = LocalContext.current
+        Button(
+            onClick = {
+                val summaryText = buildString {
+                    appendLine("=== DeskBot OS · Session Report ===")
+                    appendLine("Generated: ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())}")
+                    appendLine("Focus Avg Today: ${avgFocusToday}%")
+                    appendLine("Hydration: $waterCountToday today · ${hydrationStreak}d streak")
+                    appendLine("Transport Latency: ${if (latencyMs > 0) "${latencyMs}ms" else "N/A"}")
+                    appendLine("Note: Zero message history stored.")
+                }
+                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_SUBJECT, "DeskBot OS Report")
+                    putExtra(android.content.Intent.EXTRA_TEXT, summaryText)
+                }
+                context.startActivity(android.content.Intent.createChooser(intent, "Export Report"))
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(DotMatrixSpacing.PrimaryButtonHeight),
+            shape = RoundedCornerShape(50),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = DotMatrixColors.Raised,
+                contentColor = DotMatrixColors.Accent
+            )
+        ) {
+            Text(
+                text = "EXPORT SUMMARY",
+                style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent)
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))

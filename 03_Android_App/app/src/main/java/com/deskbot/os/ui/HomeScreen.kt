@@ -42,6 +42,9 @@ fun HomeScreen(
     tasks: List<DeskTask>,
     timetableEvents: List<DeskTimetableEvent>,
     deviceHeartbeat: DeviceHeartbeat? = null,
+    transportLabel: String = "OFFLINE",
+    latencyMs: Long = -1L,
+    showPixelGrid: Boolean = false,
     onRefreshConnection: () -> Unit,
     onNavigateToBridge: () -> Unit,
     onNavigateToDesk: () -> Unit,
@@ -165,7 +168,8 @@ fun HomeScreen(
                 posture = posture,
                 batCalibrated = deviceHeartbeat?.batCalibrated ?: false,
                 batteryPct = deviceHeartbeat?.batteryPct ?: -1,
-                showHeaderMeta = false
+                showHeaderMeta = false,
+                showPixelGrid = showPixelGrid
             )
         }
 
@@ -348,6 +352,31 @@ fun HomeScreen(
                     imageVector = Icons.Default.KeyboardArrowRight,
                     contentDescription = "Open Bridge",
                     tint = DotMatrixColors.TextSecondary
+                )
+            }
+        }
+
+        // Transport & Latency Pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            val latencyText = if (latencyMs > 0) "$latencyMs ms" else "--ms"
+            val pillColor = when {
+                transportLabel == "OFFLINE" -> DotMatrixColors.OfflineTint
+                latencyMs > 300 -> DotMatrixColors.Warn
+                else -> DotMatrixColors.Accent
+            }
+            Box(
+                modifier = Modifier
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    .background(DotMatrixColors.Raised)
+                    .border(1.dp, DotMatrixColors.Hairline, androidx.compose.foundation.shape.RoundedCornerShape(50))
+                    .padding(horizontal = 14.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = "$transportLabel · $latencyText",
+                    style = DotMatrixType.ChipLabel.copy(color = pillColor)
                 )
             }
         }

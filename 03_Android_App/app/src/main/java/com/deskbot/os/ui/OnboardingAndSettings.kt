@@ -354,7 +354,9 @@ fun SettingsBottomSheet(
     onRedoSetup: () -> Unit,
     onOpenPrivacyPolicy: () -> Unit,
     deviceHeartbeat: DeviceHeartbeat? = null,
-    onTriggerOta: () -> Unit = {}
+    onTriggerOta: () -> Unit = {},
+    showPixelGrid: Boolean = false,
+    onTogglePixelGrid: (Boolean) -> Unit = {}
 ) {
     var highContrast by remember { mutableStateOf(false) }
 
@@ -461,6 +463,24 @@ fun SettingsBottomSheet(
                         )
                     )
                 }
+
+                HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("OLED PIXEL GRID OVERLAY", style = DotMatrixType.RowTitle)
+                    Switch(
+                        checked = showPixelGrid,
+                        onCheckedChange = onTogglePixelGrid,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = DotMatrixColors.OnAccent,
+                            checkedTrackColor = DotMatrixColors.Accent
+                        )
+                    )
+                }
             }
 
             Text("DEVICE DIAGNOSTICS & OTA", style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.Accent))
@@ -504,7 +524,8 @@ fun SettingsBottomSheet(
                     otaVersion = deviceHeartbeat?.fwVersion ?: "4.5",
                     deviceIp = deviceHeartbeat?.deviceIp ?: "OFFLINE",
                     isOnline = true,
-                    showHeaderMeta = false
+                    showHeaderMeta = false,
+                    showPixelGrid = showPixelGrid
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))

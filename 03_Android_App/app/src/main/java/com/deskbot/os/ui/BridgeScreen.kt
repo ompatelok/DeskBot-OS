@@ -72,7 +72,8 @@ fun BridgeScreen(
     onMuteDiscovered: (DiscoveredConversation) -> Unit,
     onDismissDiscovered: (String) -> Unit,
     onClearRulesAndNicknames: () -> Unit,
-    onSendTestAlert: () -> Unit,
+    onSendTestAlert: (sender: String, msg: String) -> Unit,
+    showPixelGrid: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isOnline = connectionState == ConnectionState.CONNECTED
@@ -91,6 +92,10 @@ fun BridgeScreen(
     } else {
         OledPreviewMode.SAMPLE
     }
+
+    // OLED Test Sender state
+    var testSender by remember { mutableStateOf("Test") }
+    var testMsg by remember { mutableStateOf("Hello from DeskBot!") }
 
     // Sheet states
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -154,7 +159,8 @@ fun BridgeScreen(
             message = "Are we still on for the 3pm hardware review?",
             mode = previewMode,
             isOnline = isOnline,
-            hasNickname = sampleHasNickname
+            hasNickname = sampleHasNickname,
+            showPixelGrid = showPixelGrid
         )
 
         // 2. Bridge Card directly below
@@ -312,7 +318,7 @@ fun BridgeScreen(
                                     text = { Text("Send test alert (QoS 0)", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Accent)) },
                                     onClick = {
                                         showOverflowMenu = false
-                                        onSendTestAlert()
+                                        onSendTestAlert("DeskBot", "Test alert from overflow menu")
                                     }
                                 )
                                 HorizontalDivider(color = DotMatrixColors.Hairline)
@@ -631,6 +637,98 @@ fun BridgeScreen(
                         }
                     }
                 }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // --- OLED Test Sender Card ---
+        val sanitizedTestSender = remember(testSender) { AsciiSanitizer.sanitizeSender(testSender).take(15) }
+        val sanitizedTestMsg = remember(testMsg) { AsciiSanitizer.sanitizeMessage(testMsg).take(38) }
+
+        DotMatrixCard {
+            Text("OLED TEST SENDER", style = DotMatrixType.SectionTitle)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Sender field
+            OutlinedTextField(
+                value = testSender,
+                onValueChange = { if (it.length <= 15) testSender = it },
+                label = { Text("Sender Name (1-15 chars)", style = DotMatrixType.RowMeta) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = DotMatrixColors.Accent,
+                    unfocusedBorderColor = DotMatrixColors.Hairline,
+                    focusedTextColor = DotMatrixColors.TextPrimary,
+                    unfocusedTextColor = DotMatrixColors.TextPrimary,
+                    cursorColor = DotMatrixColors.Accent
+                ),
+                supportingText = {
+                    Text("${testSender.length}/15 · Preview: $sanitizedTestSender", style = DotMatrixType.RowMeta)
+                }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Message field
+            OutlinedTextField(
+                value = testMsg,
+                onValueChange = { if (it.length <= 38) testMsg = it },
+                label = { Text("Message Preview (max 38 chars)", style = DotMatrixType.RowMeta) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = DotMatrixColors.Accent,
+                    unfocusedBorderColor = DotMatrixColors.Hairline,
+                    focusedTextColor = DotMatrixColors.TextPrimary,
+                    unfocusedTextColor = DotMatrixColors.TextPrimary,
+                    cursorColor = DotMatrixColors.Accent
+                ),
+                supportingText = {
+                    Text("${testMsg.length}/38", style = DotMatrixType.RowMeta)
+                }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Live OLED preview
+            OledPreviewCard(
+                screen = OledPreviewScreen.NOTIF,
+                sender = sanitizedTestSender,
+                message = sanitizedTestMsg,
+                mode = OledPreviewMode.EDITING,
+                isOnline = isOnline,
+                showHeaderMeta = true,
+                showPixelGrid = showPixelGrid
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Button(
+                onClick = {
+                    if (sanitizedTestSender.isNotBlank()) {
+                        onSendTestAlert(sanitizedTestSender, sanitizedTestMsg)
+                    }
+                },
+                enabled = sanitizedTestSender.isNotBlank() && isOnline,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(DotMatrixSpacing.PrimaryButtonHeight),
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DotMatrixColors.AccentTint,
+                    contentColor = DotMatrixColors.Accent,
+                    disabledContainerColor = DotMatrixColors.Raised,
+                    disabledContentColor = DotMatrixColors.TextSecondary
+                )
+            ) {
+                Text(
+                    text = if (!isOnline) "DEVICE OFFLINE" else "DISPATCH TEST ALERT",
+                    style = DotMatrixType.ChipLabel.copy(
+                        color = if (!isOnline) DotMatrixColors.TextSecondary else DotMatrixColors.Accent
+                    )
+                )
             }
         }
 

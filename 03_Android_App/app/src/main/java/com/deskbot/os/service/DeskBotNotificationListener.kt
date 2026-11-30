@@ -128,6 +128,17 @@ object NotificationBridgePolicy {
             }
         }
     }
+
+    fun buildDedupKey(packageName: String, conversationTitle: String, rawMessage: String): String =
+        "${packageName}_${conversationTitle}_${rawMessage.take(20)}"
+
+    fun isDuplicateWithinWindow(
+        key: String,
+        lastKey: String,
+        nowMs: Long,
+        lastTimeMs: Long,
+        windowMs: Long = 3000L
+    ): Boolean = key == lastKey && (nowMs - lastTimeMs) < windowMs
 }
 
 /**
@@ -148,6 +159,10 @@ class DeskBotNotificationListener : NotificationListenerService() {
     private lateinit var consentManager: ConsentManager
     private lateinit var database: DeskBotDatabase
     private var serviceStartTimeMs: Long = 0L
+
+    // 3-second in-memory deduplication to suppress rapid-fire duplicate notifications
+    private var lastNotifKey: String = ""
+    private var lastNotifKeyTime: Long = 0L
 
     companion object {
         private const val TAG = "DeskBotNotifBridge"
@@ -256,6 +271,16 @@ class DeskBotNotificationListener : NotificationListenerService() {
         if (conversationTitle.isBlank() && rawMessage.isBlank()) {
             return
         }
+
+        // 3-second deduplication: same package + conversationTitle + first 20 chars of message
+        val dedupKey = NotificationBridgePolicy.buildDedupKey(packageName, conversationTitle, rawMessage)
+        val nowMs = System.currentTimeMillis()
+        if (NotificationBridgePolicy.isDuplicateWithinWindow(dedupKey, lastNotifKey, nowMs, lastNotifKeyTime)) {
+            Log.d(TAG, "3s dedup: dropping duplicate notification for '$conversationTitle'")
+            return
+        }
+        lastNotifKey = dedupKey
+        lastNotifKeyTime = nowMs
 
         // 5. Evaluate policy against Room rules
         val filterDao = database.filterDao()

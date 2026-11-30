@@ -4,8 +4,8 @@
 ====================================================================================================
 PROJECT:        DeskBot OS — Android Companion Application (03_Android_App)
 DOCUMENT:       Tactile Dot Matrix UI Upgrade & Notification Bridge Verification Walkthrough
-DATE:           November 25, 2026
-TEST STATUS:    15/15 UNIT TESTS PASSING | DEBUG APK ASSEMBLE CLEAN
+DATE:           November 30, 2026
+TEST STATUS:    22/22 UNIT TESTS PASSING | DEBUG APK ASSEMBLE CLEAN
 ====================================================================================================
 ```
 
@@ -155,8 +155,8 @@ com.deskbot.os.FirmwareContractSyncTest
   [PASS] testAsciiSanitizer_normalizesSmartQuotesAndDashes
   [PASS] testAsciiSanitizer_fallbacksForEmptyOrBlank
 
-BUILD SUCCESSFUL in 1m 45s
-18 tests completed, 0 failed, 0 skipped.
+BUILD SUCCESSFUL in 18s
+22 tests completed, 0 failed, 0 skipped.
 ```
 
 ### 3.2 Binary Output
@@ -204,3 +204,21 @@ BUILD SUCCESSFUL in 1m 45s
    - Grant Notification Access for `DeskBot OS` in system settings.
    - Select preferred allowlist mode (`ONLY MY CHATS` recommended).
    - Real-time WhatsApp forwarding and bi-directional task/timetable sync are immediately active.
+
+---
+
+## 5. Companion App Polish & Telemetry Upgrades (Nov 30, 2026)
+
+1. **Transport & Latency Telemetry (`MqttManager.kt`, `HomeScreen.kt`, `ReportScreen.kt`):**
+   - Added `transportLabel` (`AWS 8883` / `RECONNECTING` / `OFFLINE`) and `transportLatencyMs` StateFlows measuring live QoS 0 publish round-trip timing.
+   - Added a live transport + latency pill on `HomeScreen` and a `TRANSPORT` latency card + `EXPORT SUMMARY` (`Intent.ACTION_SEND`, zero DB writes) on `ReportScreen`.
+2. **Tactile Dot Matrix & OLED Preview Polish (`DotMatrixTheme.kt`, `OledPreviewCard.kt`, `OnboardingAndSettings.kt`):**
+   - Added `Modifier.dotMatrixHaptic` for tactile tap/long-press feedback.
+   - Added `Crossfade` transitions between `OledPreviewScreen` modes (`STATUS`, `NOTIF`, `TASKS`, `TIMETABLE`, `OTA`) and a toggleable `OLED PIXEL GRID OVERLAY` in `SettingsBottomSheet`.
+3. **WhatsApp Bridge Hardening & Live Test Sender (`DeskBotNotificationListener.kt`, `BridgeScreen.kt`):**
+   - Added 3-second in-memory deduplication (`NotificationBridgePolicy.buildDedupKey` / `isDuplicateWithinWindow`) alongside the 90s freshness gate and group-summary filter.
+   - Added an interactive **OLED TEST SENDER** card with 1–15 char ASCII sender and 38-char message preview + live QoS 0 dispatch.
+4. **Desk Management Validation (`DeskScreen.kt`):**
+   - Added live `title/23` and `category/7` character counters, inline max-length error styling, animated checkbox color transition, and `6/6 LIMIT REACHED` button state.
+5. **Verification (`FirmwareContractSyncTest.kt`):**
+   - Added 4 new tests (3s dedup drop/allow, transport state enum, 6-task max limit) bringing the suite to **22/22 passing**.

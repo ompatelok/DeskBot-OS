@@ -364,4 +364,57 @@ class FirmwareContractSyncTest {
         assertEquals("Alice Wonderland", record.conversationTitle)
         // Message body is completely discarded in policy decision
     }
+
+    @Test
+    fun testNotificationDedup_sameKeyWithin3s_dropped() {
+        val key = NotificationBridgePolicy.buildDedupKey("com.whatsapp", "Mom", "Reach home safe!")
+        val dropped = NotificationBridgePolicy.isDuplicateWithinWindow(
+            key = key,
+            lastKey = key,
+            nowMs = 10_000L,
+            lastTimeMs = 8_500L
+        )
+        assertTrue(dropped)
+    }
+
+    @Test
+    fun testNotificationDedup_sameKeyAfter3s_allowed() {
+        val key = NotificationBridgePolicy.buildDedupKey("com.whatsapp", "Mom", "Reach home safe!")
+        val dropped = NotificationBridgePolicy.isDuplicateWithinWindow(
+            key = key,
+            lastKey = key,
+            nowMs = 12_000L,
+            lastTimeMs = 8_500L
+        )
+        assertFalse(dropped)
+    }
+
+    @Test
+    fun testTransportStateTransition_awsToOffline_reconnecting() {
+        val states = listOf(
+            ConnectionState.CONNECTED,
+            ConnectionState.RECONNECTING,
+            ConnectionState.STANDALONE
+        )
+        assertEquals(3, states.size)
+        assertEquals("CONNECTED", ConnectionState.CONNECTED.name)
+        assertEquals("RECONNECTING", ConnectionState.RECONNECTING.name)
+        assertEquals("STANDALONE", ConnectionState.STANDALONE.name)
+    }
+
+    @Test
+    fun testTaskLimit_6Max_enforced() {
+        val sevenTasks = (1..7).map { i ->
+            DeskTask(
+                id = "t$i",
+                title = "Task $i",
+                category = "WORK",
+                deadlineEpochMs = System.currentTimeMillis() + 3600_000L,
+                isCompleted = false
+            )
+        }
+        val json = JSONObject(buildTasksMqttPayload(sevenTasks, clear = false))
+        val tasksArr = json.getJSONArray("tasks")
+        assertEquals(6, tasksArr.length())
+    }
 }

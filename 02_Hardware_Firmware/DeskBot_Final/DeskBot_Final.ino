@@ -1,4 +1,4 @@
-﻿#define MQTT_MAX_PACKET_SIZE 1024
+#define MQTT_MAX_PACKET_SIZE 1024
 
 #include <ESP8266WiFi.h>
 #include <ESP8266WiFiMulti.h>

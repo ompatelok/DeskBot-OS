@@ -1,5 +1,7 @@
 package com.deskbot.os.ui
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,7 +71,8 @@ fun OledPreviewCard(
     otaVersion: String = "4.5",
     deviceIp: String = "192.168.1.55",
     modifier: Modifier = Modifier,
-    showHeaderMeta: Boolean = true
+    showHeaderMeta: Boolean = true,
+    showPixelGrid: Boolean = false
 ) {
     val displaySender = remember(sender, hasNickname) {
         formatOledSender(sender, hasNickname).take(15)
@@ -142,6 +145,10 @@ fun OledPreviewCard(
                 .padding(4.dp)
         ) {
             val matrixAlpha = if (isOnline) 1.0f else 0.40f
+            Crossfade(
+                targetState = screen,
+                animationSpec = tween(300)
+            ) { currentScreen ->
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
@@ -158,7 +165,7 @@ fun OledPreviewCard(
 
                 val buffer = BooleanArray(cols * rows)
 
-                when (screen) {
+                when (currentScreen) {
                     OledPreviewScreen.NOTIF -> renderFirmwareNotifFrame(
                         buffer = buffer,
                         cols = cols,
@@ -217,11 +224,35 @@ fun OledPreviewCard(
                         drawRect(
                             color = if (isLit) litColor else unlitColor,
                             topLeft = Offset(px, py),
-                            size = Size(pixelSize, pixelSize)
+                            size = androidx.compose.ui.geometry.Size(pixelSize, pixelSize)
+                        )
+                    }
+                }
+
+                // Optional pixel-matrix grid overlay at character cell boundaries
+                if (showPixelGrid) {
+                    val gridColor = Color(0x1A3A404A)
+                    for (row in 0..rows step 8) {
+                        val y = row * cellSize
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 1f
+                        )
+                    }
+                    for (col in 0..cols step 6) {
+                        val x = col * cellSize
+                        drawLine(
+                            color = gridColor,
+                            start = Offset(x, 0f),
+                            end = Offset(x, size.height),
+                            strokeWidth = 1f
                         )
                     }
                 }
             }
+            } // end Crossfade
         }
     }
 }

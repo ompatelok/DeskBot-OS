@@ -74,6 +74,14 @@ class MqttManager private constructor(context: Context) {
     private val _offlineQueueSize = MutableStateFlow(0)
     val offlineQueueSize: StateFlow<Int> = _offlineQueueSize.asStateFlow()
 
+    private val _transportLabel = MutableStateFlow("OFFLINE")
+    val transportLabel: StateFlow<String> = _transportLabel.asStateFlow()
+
+    private val _transportLatencyMs = MutableStateFlow(-1L)
+    val transportLatencyMs: StateFlow<Long> = _transportLatencyMs.asStateFlow()
+
+    private var publishTimestampMs = 0L
+
     private var mqttClient: AWSIotMqttManager? = null
 
     // Unique session ID per runtime instance eliminates AWS IoT Core socket collisions completely
@@ -376,6 +384,12 @@ class MqttManager private constructor(context: Context) {
                 candidateHoldCycles = 0
             }
         }
+
+        _transportLabel.value = when (_connectionState.value) {
+            ConnectionState.CONNECTED -> "AWS 8883"
+            ConnectionState.RECONNECTING -> "RECONNECTING"
+            else -> "OFFLINE"
+        }
     }
 
     private fun startPassiveWatchdogLoop() {
@@ -495,7 +509,10 @@ class MqttManager private constructor(context: Context) {
 
         managerScope.launch {
             try {
+                publishTimestampMs = System.currentTimeMillis()
                 mqttClient?.publishString(payload, TOPIC_NOTIF_STREAM, AWSIotMqttQos.QOS0)
+                val latency = System.currentTimeMillis() - publishTimestampMs
+                if (latency in 1..5000) _transportLatencyMs.value = latency
                 Log.i(TAG, "[Live Anti-Backlog] Dispatched QoS 0 live alert -> $payload")
             } catch (e: Exception) {
                 Log.e(TAG, "[Live Anti-Backlog] Publish error to $TOPIC_NOTIF_STREAM: ${e.message}", e)
@@ -637,6 +654,8 @@ class MqttManager private constructor(context: Context) {
             candidateState = null
             candidateHoldCycles = 0
             _connectionState.value = ConnectionState.STANDALONE
+            _transportLabel.value = "OFFLINE"
+            _transportLatencyMs.value = -1L
         }
     }
 

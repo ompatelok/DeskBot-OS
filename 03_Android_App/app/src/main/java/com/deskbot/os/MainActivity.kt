@@ -375,6 +375,9 @@ fun MainAppContainer(
     val hydrationStreak by mqttManager.hydrationStreak.collectAsState()
     val waterCountToday by mqttManager.waterCountToday.collectAsState()
     val offlineQueueSize by mqttManager.offlineQueueSize.collectAsState()
+    val transportLabel by mqttManager.transportLabel.collectAsState()
+    val transportLatencyMs by mqttManager.transportLatencyMs.collectAsState()
+    var showPixelGrid by remember { mutableStateOf(false) }
 
     val filterDao = database.filterDao()
     val rules by filterDao
@@ -636,6 +639,9 @@ fun MainAppContainer(
                             tasks = tasks,
                             timetableEvents = timetableEvents,
                             deviceHeartbeat = deviceHeartbeat,
+                            transportLabel = transportLabel,
+                            latencyMs = transportLatencyMs,
+                            showPixelGrid = showPixelGrid,
                             onRefreshConnection = {
                                 mqttManager.forceReconnect()
                                 Toast.makeText(context, "Refreshing telemetry...", Toast.LENGTH_SHORT).show()
@@ -741,15 +747,16 @@ fun MainAppContainer(
                                 }
                                 Toast.makeText(context, "Cleared all rules & nicknames", Toast.LENGTH_SHORT).show()
                             },
-                            onSendTestAlert = {
+                            onSendTestAlert = { sender, msg ->
                                 mqttManager.publishLiveNotification(
                                     source = "WhatsApp",
-                                    sender = "DeskBot",
-                                    msg = if (bridgePrefs.globalHideMessageText) "New message" else "Live bridge test OK!",
+                                    sender = sender,
+                                    msg = if (bridgePrefs.globalHideMessageText) "New message" else msg,
                                     ts = System.currentTimeMillis() / 1000L
                                 )
                                 Toast.makeText(context, "Test alert dispatched (QoS 0)", Toast.LENGTH_SHORT).show()
-                            }
+                            },
+                            showPixelGrid = showPixelGrid
                         )
 
                         NavScreen.DESK -> DeskScreen(
@@ -804,14 +811,16 @@ fun MainAppContainer(
                                 timetableEvents.clear()
                                 scheduleTimetableSync(true)
                                 Toast.makeText(context, "Cleared timetable on DeskBot", Toast.LENGTH_SHORT).show()
-                            }
+                            },
+                            showPixelGrid = showPixelGrid
                         )
 
                         NavScreen.REPORT -> ReportScreen(
                             historyLogs = historyLogs,
                             dailySummaries = dailySummaries,
                             hydrationStreak = hydrationStreak,
-                            waterCountToday = waterCountToday
+                            waterCountToday = waterCountToday,
+                            latencyMs = transportLatencyMs
                         )
                     }
 
@@ -833,7 +842,9 @@ fun MainAppContainer(
                             onTriggerOta = {
                                 mqttManager.triggerOtaWindow()
                                 Toast.makeText(context, "OTA 10m window requested on DeskBot", Toast.LENGTH_SHORT).show()
-                            }
+                            },
+                            showPixelGrid = showPixelGrid,
+                            onTogglePixelGrid = { showPixelGrid = it }
                         )
                     }
 

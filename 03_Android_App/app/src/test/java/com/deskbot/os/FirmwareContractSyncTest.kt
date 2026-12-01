@@ -628,4 +628,22 @@ class FirmwareContractSyncTest {
             )
         )
     }
+
+    @Test
+    fun testNotificationBridge_boilerplateAnd65sRepeatCooldown() {
+        assertTrue(NotificationBridgePolicy.isStatusBoilerplate("Checking for new messages"))
+        assertTrue(NotificationBridgePolicy.isStatusBoilerplate("WhatsApp Web is currently active"))
+        assertTrue(NotificationBridgePolicy.isStatusBoilerplate("Tap for more info", "WhatsApp"))
+        assertFalse(NotificationBridgePolicy.isStatusBoilerplate("Hey, are we meeting at 3pm?", "Alex"))
+
+        val recent = mutableMapOf<String, Long>()
+        val key = NotificationBridgePolicy.buildRepeatCooldownKey("com.whatsapp", "Alex", "Hey there")
+        assertFalse(NotificationBridgePolicy.isWithinRepeatCooldown(key, 100_000L, recent))
+        recent[key] = 100_000L
+
+        // Re-posted 60s later -> suppressed by 65s cooldown
+        assertTrue(NotificationBridgePolicy.isWithinRepeatCooldown(key, 160_000L, recent))
+        // Re-posted 66s later -> allowed and expired entry pruned
+        assertFalse(NotificationBridgePolicy.isWithinRepeatCooldown(key, 166_000L, recent))
+    }
 }

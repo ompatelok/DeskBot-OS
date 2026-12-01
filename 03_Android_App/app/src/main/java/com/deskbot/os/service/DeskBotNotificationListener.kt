@@ -142,6 +142,40 @@ object NotificationBridgePolicy {
         lastTimeMs: Long,
         windowMs: Long = 3000L
     ): Boolean = key == lastKey && (nowMs - lastTimeMs) < windowMs
+
+    private val STATUS_BOILERPLATE = listOf(
+        "checking for new messages",
+        "whatsapp web is currently active",
+        "tap for more info"
+    )
+
+    fun isStatusBoilerplate(rawMessage: String, conversationTitle: String = ""): Boolean {
+        val msgLower = rawMessage.lowercase()
+        val titleLower = conversationTitle.lowercase()
+        return STATUS_BOILERPLATE.any { pattern ->
+            msgLower.contains(pattern) || titleLower.contains(pattern)
+        }
+    }
+
+    fun buildRepeatCooldownKey(packageName: String, sender: String, message: String): String =
+        "${packageName}|${sender}|${message}"
+
+    fun isWithinRepeatCooldown(
+        key: String,
+        nowMs: Long,
+        recentMap: MutableMap<String, Long>,
+        cooldownMs: Long = 65_000L
+    ): Boolean {
+        // Prune expired entries to keep RAM bounded
+        val it = recentMap.entries.iterator()
+        while (it.hasNext()) {
+            if (nowMs - it.next().value >= cooldownMs) {
+                it.remove()
+            }
+        }
+        val lastSent = recentMap[key]
+        return lastSent != null && (nowMs - lastSent) < cooldownMs
+    }
 }
 
 /**
@@ -166,6 +200,8 @@ class DeskBotNotificationListener : NotificationListenerService() {
     // 3-second in-memory deduplication to suppress rapid-fire duplicate notifications
     private var lastNotifKey: String = ""
     private var lastNotifKeyTime: Long = 0L
+    // 65-second in-memory cooldown for identical (packageName, sender, message) payloads
+    private val recentForwardedPayloads = LinkedHashMap<String, Long>()
     private var heartbeatJob: Job? = null
 
     companion object {
@@ -174,6 +210,7 @@ class DeskBotNotificationListener : NotificationListenerService() {
         const val PKG_WHATSAPP_BUSINESS = "com.whatsapp.w4b"
         val ALLOWED_PACKAGES = setOf(PKG_WHATSAPP, PKG_WHATSAPP_BUSINESS)
         const val MAX_NOTIFICATION_AGE_MS = 90_000L // 90 seconds max freshness
+        const val REPEAT_COOLDOWN_MS = 65_000L // 65 seconds repeat suppression
         const val HEARTBEAT_INTERVAL_MS = 60_000L
     }
 
@@ -234,8 +271,8 @@ class DeskBotNotificationListener : NotificationListenerService() {
         // Wall-clock event time captured at callback (postTime when available)
         val eventTimeMs = if (postTime > 0) postTime else now
 
-        // Filter out ongoing background tasks (calls, audio playback, file downloads)
-        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) {
+        // Filter out ongoing or non-clearable background status notifications (calls, active session, message-check bars)
+        if ((notification.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_NO_CLEAR)) != 0) {
             return
         }
 
@@ -298,6 +335,11 @@ class DeskBotNotificationListener : NotificationListenerService() {
             return
         }
 
+        if (NotificationBridgePolicy.isStatusBoilerplate(rawMessage, conversationTitle)) {
+            Log.d(TAG, "Dropping generic WhatsApp status boilerplate notification")
+            return
+        }
+
         // 3-second deduplication: same package + conversationTitle + first 20 chars of message
         val dedupKey = NotificationBridgePolicy.buildDedupKey(packageName, conversationTitle, rawMessage)
         val nowMs = System.currentTimeMillis()
@@ -340,6 +382,31 @@ class DeskBotNotificationListener : NotificationListenerService() {
             }
 
             is NotificationBridgePolicy.Decision.Forward -> {
+                val repeatKey = NotificationBridgePolicy.buildRepeatCooldownKey(
+                    packageName = packageName,
+                    sender = decision.sender,
+                    message = decision.message
+                )
+                val forwardNowMs = System.currentTimeMillis()
+                val suppressed = synchronized(recentForwardedPayloads) {
+                    if (NotificationBridgePolicy.isWithinRepeatCooldown(
+                            key = repeatKey,
+                            nowMs = forwardNowMs,
+                            recentMap = recentForwardedPayloads,
+                            cooldownMs = REPEAT_COOLDOWN_MS
+                        )
+                    ) {
+                        true
+                    } else {
+                        recentForwardedPayloads[repeatKey] = forwardNowMs
+                        false
+                    }
+                }
+                if (suppressed) {
+                    Log.d(TAG, "65s repeat cooldown: suppressing re-posted notification for '${decision.sender}'")
+                    return
+                }
+
                 val tsSeconds = eventTimeMs / 1000L
                 Log.i(TAG, "Dispatching (${prefs.allowlistMode}): '${decision.sender}' | '${decision.message}'")
                 val dispatched = MqttManager.getInstance(applicationContext).publishLiveNotification(

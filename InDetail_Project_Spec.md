@@ -458,7 +458,7 @@ app/src/main/java/com/deskbot/os/
 - **Progressive Allowlist Architecture:**
   - `ONLY MY CHATS` Mode: Messages are forwarded exclusively if the sender matches an active entry in `allowed_conversations` (supporting `EXACT`, `CONTAINS`, `STARTS_WITH`, and `REGEX` patterns).
   - `ALL CHATS` Mode: First-time switch displays a mandatory confirmation bottom sheet (`"Forward every chat?"`). Allows all incoming WhatsApp messages while continuing to respect individually muted chats and applying saved ASCII nicknames.
-- **Deduplication & Heartbeat:** In-memory ≤3s duplicate suppression (`NotificationBridgePolicy.isDuplicateWithinWindow`) + group-summary filtering + ~60s listener heartbeat.
+- **Deduplication & Heartbeat:** In-memory ≤3s burst duplicate suppression (`NotificationBridgePolicy.isDuplicateWithinWindow`), 65s repeat-payload cooldown (`isWithinRepeatCooldown`), `FLAG_ONGOING_EVENT | FLAG_NO_CLEAR` + WhatsApp status boilerplate filtering (`"checking for new messages"`, `"whatsapp web is currently active"`, `"tap for more info"`), group-summary filtering, 90s freshness (`id` + `ts` + `ageS <= 90`), and ~60s `{"listener":true}` heartbeat.
 
 ### 5.4 Top-3 Apps Used & Play-Safe Guided Breathing Pause (`TopThreeAppsCard.kt`, `AppBudgetTrackingWorker.kt`, `BreathingOverlayService.kt`)
 - **On-Device Usage Telemetry:** Queries `UsageStatsManager` (`queryAndAggregateUsageStats` + `queryEvents` over a 10-minute active session window), filters out launchers/system UI/input methods/self, and ranks the top 3 apps used today.
@@ -470,6 +470,21 @@ app/src/main/java/com/deskbot/os/
 - **Firmware v4.5 Contract:** Monotonic `rev` on tasks, timetable, and settings syncs; max 6 tasks, max 10 timetable slots, 1–15 char ASCII display labels; dual-path LAN UDP (`4210`) + AWS IoT MQTT/TLS (`8883`).
 - **Uncalibrated Battery Gate:** `BATTERY_ADC_CALIBRATED = false` (`batCalibrated: false`) enforces `--` on SH1106 OLED and Android HUD/Settings until the hardware voltage divider is calibrated.
 - **Zero-Storage Privacy:** Zero chat/message history stored in Room or SharedPreferences; zero `READ_CONTACTS`.
+
+### 5.6 Offline 2000 mAh LiPo Battery Calibration & OCV Estimation Protocol
+- **Default Safety Gate:** Keep `BATTERY_ADC_CALIBRATED = false` (`batCalibrated: false`, `--` on SH1106 OLED and Android HUD/Settings) until bench validation passes.
+- **Calibration State Machine:** `UNCALIBRATED` → `CALIBRATING` → `CALIBRATED` → `FAULT` (entered on out-of-range/invalid divider readings, reverting display to `--`).
+- **Quiet-Period Load-Sag Recheck:** `NORMAL` → `LOW_VOLTAGE_SUSPECTED` → `RECHECK` (during quiet RF/OLED/buzzer window) → `LOW_BATTERY_WARNING` so transient buzzer, OLED, or Wi-Fi TX current spikes never trigger false low-battery alarms.
+- **Two-Stage Characterization:**
+  - **Stage 1 (ADC Transfer Fit):** Offline DC bench supply + DMM (`V_bat` vs. `A0` raw ADC) linear fit and independent validation, avoiding ESP8266 5 ms `analogRead()` caching and Wi-Fi modem-sleep ADC reference shifts.
+  - **Stage 2 (2000 mAh Cell OCV-to-SoC):** Rested open-circuit voltage (OCV) vs. state-of-charge (SoC) lookup table using actual cell capacity; no coulomb counting or EKF without dedicated current-sensing hardware.
+- **6-Item Viva Evidence Checklist:**
+  1. `A0` resistor-divider schematic diagram & tolerance analysis.
+  2. DMM voltage vs. raw ADC calibration table.
+  3. OCV relaxation curve after load removal.
+  4. Rested OCV-to-SoC lookup table (2000 mAh cell).
+  5. Active-load vs. quiet-period load-sag comparison log.
+  6. Independent validation Voltage & SoC Mean Absolute Error (MAE).
 
 ---
 
@@ -564,11 +579,11 @@ Nov 30          Dec 21             Jan 11          Jan 25          Feb 10   Feb 
 ```
 ====================================================================================================
 TEST EXECUTION REPORT: com.deskbot.os.FirmwareContractSyncTest
-DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RATE: 33 / 33 (100%)
+DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RATE: 34 / 34 (100%)
 ====================================================================================================
 ```
 
-- **Unit Test Coverage (`FirmwareContractSyncTest.kt`):** 33/33 passing (`0` failed, `0` skipped), covering ASCII sanitization, 1–15 char display labels, monotonic `rev`, task (max 6) & timetable (max 10) JSON contracts, uncalibrated battery (`batCalibrated: false`) & OTA payloads, 3s notification deduplication, `ONLY_MY_CHATS` vs `ALL_CHATS` policy, zero message storage, Top-3 Apps filtering/sorting (`AppUsageHelper`), guided breathing phase/cycle math (`BreathingExerciseEngine`), and limit-violation trigger rules (`AppLimitEvaluator`).
+- **Unit Test Coverage (`FirmwareContractSyncTest.kt`):** 34/34 passing (`0` failed, `0` skipped), covering ASCII sanitization, 1–15 char display labels, monotonic `rev`, task (max 6) & timetable (max 10) JSON contracts, uncalibrated battery (`batCalibrated: false`) & OTA payloads, 3s burst deduplication, 65s repeat-payload cooldown, WhatsApp status boilerplate filtering, `ONLY_MY_CHATS` vs `ALL_CHATS` policy, zero message storage, Top-3 Apps filtering/sorting (`AppUsageHelper`), guided breathing phase/cycle math (`BreathingExerciseEngine`), and limit-violation trigger rules (`AppLimitEvaluator`).
 - **Debug APK Output:** `03_Android_App/app/build/outputs/apk/debug/app-debug.apk` (`BUILD SUCCESSFUL`).
 
 ### Open Action Register (Ahead of Review 2 & Final Viva)

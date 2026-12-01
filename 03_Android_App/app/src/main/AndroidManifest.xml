@@ -40,7 +40,8 @@
         <service
             android:name=".service.BreathingOverlayService"
             android:enabled="true"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name=".service.DeskBotMqttService"

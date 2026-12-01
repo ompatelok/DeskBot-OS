@@ -1,5 +1,6 @@
 package com.deskbot.os.work
 
+import android.app.AppOpsManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -8,9 +9,11 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.work.*
 import com.deskbot.os.MainActivity
 import com.deskbot.os.data.DeskBotDatabase
@@ -19,6 +22,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+
+/**
+ * Pure, unit-testable evaluator for app focus budget violations.
+ */
+object AppLimitEvaluator {
+    fun effectiveThresholdMinutes(
+        dailyBudgetMinutes: Int,
+        triggerCountToday: Int,
+        extensionMinutes: Int
+    ): Int = dailyBudgetMinutes + (triggerCountToday * extensionMinutes)
+
+    fun shouldTriggerViolation(
+        rulePackage: String,
+        activeForegroundPkg: String?,
+        totalMinutes: Int,
+        effectiveThreshold: Int,
+        elapsedSinceLastHijackMs: Long,
+        cooldownMs: Long,
+        isOverlayActive: Boolean
+    ): Boolean {
+        if (isOverlayActive) return false
+        if (activeForegroundPkg.isNullOrBlank() || rulePackage != activeForegroundPkg) return false
+        if (totalMinutes < effectiveThreshold) return false
+        return elapsedSinceLastHijackMs >= cooldownMs
+    }
+}
 
 class AppBudgetTrackingWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
 
@@ -53,7 +82,7 @@ class AppBudgetTrackingWorker(appContext: Context, params: WorkerParameters) : C
             val rulesDao = db.appBlockingRuleDao()
             val activeRules = rulesDao.getAllRules().filter { it.isEnabled }
 
-            if (activeRules.isNotEmpty() && !BreathingOverlayService.isOverlayActive) {
+            if (activeRules.isNotEmpty() && !BreathingOverlayService.isOverlayActive && hasUsageStatsPermission()) {
                 val usm = applicationContext.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
                 if (usm != null) {
                     val cal = Calendar.getInstance()
@@ -81,17 +110,25 @@ class AppBudgetTrackingWorker(appContext: Context, params: WorkerParameters) : C
                             rawRule
                         }
 
-                        val effectiveThreshold = rule.dailyBudgetMinutes + (rule.triggerCountToday * rule.extensionMinutes)
+                        val effectiveThreshold = AppLimitEvaluator.effectiveThresholdMinutes(
+                            rule.dailyBudgetMinutes,
+                            rule.triggerCountToday,
+                            rule.extensionMinutes
+                        )
                         val totalMinutes = preciseUsageMinutes[rule.packageName] ?: 0
                         val elapsedSinceLastHijack = endTime - rule.lastHijackTimestamp
 
-                        // Strict check:
-                        // 1. Must be the ACTUALLY ACTIVE foreground app (never hijack when the user is on home screen or another app!)
-                        // 2. Cumulative daily time >= extending effective threshold
-                        // 3. Cooldown elapsed
-                        // 4. Overlay not already showing
-                        val isAppInForeground = (rule.packageName == activeForegroundPkg)
-                        if (isAppInForeground && totalMinutes >= effectiveThreshold && elapsedSinceLastHijack > COOLDOWN_MS && !BreathingOverlayService.isOverlayActive) {
+                        if (
+                            AppLimitEvaluator.shouldTriggerViolation(
+                                rulePackage = rule.packageName,
+                                activeForegroundPkg = activeForegroundPkg,
+                                totalMinutes = totalMinutes,
+                                effectiveThreshold = effectiveThreshold,
+                                elapsedSinceLastHijackMs = elapsedSinceLastHijack,
+                                cooldownMs = COOLDOWN_MS,
+                                isOverlayActive = BreathingOverlayService.isOverlayActive
+                            )
+                        ) {
                             val newTriggerCount = rule.triggerCountToday + 1
                             val updatedRule = rule.copy(
                                 triggerCountToday = newTriggerCount,
@@ -117,16 +154,17 @@ class AppBudgetTrackingWorker(appContext: Context, params: WorkerParameters) : C
                             val nextThreshold = rule.dailyBudgetMinutes + (newTriggerCount * rule.extensionMinutes)
                             Log.i(TAG, "Triggering break for ${rule.appName}: $totalMinutes >= ${effectiveThreshold}m (triggerCountToday: $newTriggerCount, next threshold: ${nextThreshold}m)")
 
-                            val reason = "${rule.appName.uppercase()} BUDGET REACHED (${totalMinutes}m / ${effectiveThreshold}m)"
+                            val reason = "${rule.appName.uppercase()} LIMIT REACHED"
+                            val appContextText = "Used ${totalMinutes}m of ${effectiveThreshold}m daily budget"
 
                             if (Settings.canDrawOverlays(applicationContext)) {
                                 try {
                                     val overlayIntent = Intent(applicationContext, BreathingOverlayService::class.java).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         putExtra("TRIGGER_REASON", reason)
+                                        putExtra("APP_CONTEXT", appContextText)
                                         putExtra("PACKAGE_NAME", rule.packageName)
                                     }
-                                    applicationContext.startService(overlayIntent)
+                                    ContextCompat.startForegroundService(applicationContext, overlayIntent)
                                 } catch (e: Exception) {
                                     Log.e(TAG, "Failed to start BreathingOverlayService from worker", e)
                                     showFallbackNotification(rule.appName, totalMinutes, effectiveThreshold)
@@ -149,22 +187,46 @@ class AppBudgetTrackingWorker(appContext: Context, params: WorkerParameters) : C
         }
     }
 
+    private fun hasUsageStatsPermission(): Boolean {
+        val appOps = applicationContext.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), applicationContext.packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), applicationContext.packageName)
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
     private fun getCurrentlyActiveForegroundPackage(usm: UsageStatsManager, now: Long): String? {
         return try {
-            val events = usm.queryEvents(now - 30_000L, now)
+            // Query 10-minute window so continuous single-app sessions (e.g. video/feeds) are still detected
+            val events = usm.queryEvents(now - 600_000L, now)
             val event = UsageEvents.Event()
             var lastResumedPkg: String? = null
             var lastResumedTime = 0L
+            val activePackages = mutableMapOf<String, Long>()
 
             while (events.hasNextEvent()) {
                 events.getNextEvent(event)
-                if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
-                    if (event.timeStamp >= lastResumedTime) {
-                        lastResumedTime = event.timeStamp
-                        lastResumedPkg = event.packageName
+                val pkg = event.packageName ?: continue
+                when (event.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED -> {
+                        activePackages[pkg] = event.timeStamp
+                        if (event.timeStamp >= lastResumedTime) {
+                            lastResumedTime = event.timeStamp
+                            lastResumedPkg = pkg
+                        }
+                    }
+                    UsageEvents.Event.ACTIVITY_PAUSED,
+                    UsageEvents.Event.ACTIVITY_STOPPED -> {
+                        activePackages.remove(pkg)
                     }
                 }
             }
+            val currentlyOpen = activePackages.maxByOrNull { it.value }?.key
+            if (currentlyOpen != null) return currentlyOpen
             if (lastResumedPkg != null) return lastResumedPkg
 
             val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_BEST, now - 60_000L, now)

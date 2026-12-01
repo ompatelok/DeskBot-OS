@@ -460,10 +460,11 @@ app/src/main/java/com/deskbot/os/
   - `ALL CHATS` Mode: First-time switch displays a mandatory confirmation bottom sheet (`"Forward every chat?"`). Allows all incoming WhatsApp messages while continuing to respect individually muted chats and applying saved ASCII nicknames.
 - **Deduplication & Heartbeat:** In-memory ≤3s duplicate suppression (`NotificationBridgePolicy.isDuplicateWithinWindow`) + group-summary filtering + ~60s listener heartbeat.
 
-### 5.4 Top-3 Apps Used & Daily Focus Budgets (`TopThreeAppsCard.kt`, `AppBudgetTrackingWorker.kt`)
-- **On-Device Usage Telemetry:** Queries `UsageStatsManager` (`queryAndAggregateUsageStats` + `queryEvents` for active foreground sessions), filters out launchers/system UI/input methods/self, and ranks the top 3 apps used today.
-- **Configurable Daily Budgets:** Users tap any of the top 3 apps on `HOME` to set a daily focus budget (`AppBlockingRule` in Room v9). Exceeding a budget triggers `BreathingOverlayService` (`SYSTEM_ALERT_WINDOW`) and logs an `AppLimitBreakEvent` surfaced in `REPORT`.
-- **Play Store Compliance:** Gated behind `UsageAccessConsentDisclosureDialog` explaining local-only `PACKAGE_USAGE_STATS` evaluation with zero external transmission and zero `READ_CONTACTS`.
+### 5.4 Top-3 Apps Used & Play-Safe Guided Breathing Pause (`TopThreeAppsCard.kt`, `AppBudgetTrackingWorker.kt`, `BreathingOverlayService.kt`)
+- **On-Device Usage Telemetry:** Queries `UsageStatsManager` (`queryAndAggregateUsageStats` + `queryEvents` over a 10-minute active session window), filters out launchers/system UI/input methods/self, and ranks the top 3 apps used today.
+- **Configurable Daily Budgets & Reliable Overlay Trigger:** Users tap any of the top 3 apps on `HOME` to set a daily focus budget (`AppBlockingRule` in Room v9). When `AppLimitEvaluator` detects an active foreground violation, `AppBudgetTrackingWorker` launches `BreathingOverlayService` via `ContextCompat.startForegroundService()` (`foregroundServiceType="dataSync"`, avoiding Android 8–15 background `startService()` restrictions) and logs an `AppLimitBreakEvent` surfaced in `REPORT`.
+- **Play-Safe Guided Breathing UI:** Tactile Dot Matrix overlay (`FLAG_NOT_TOUCH_MODAL`, unobstructed system back/home/calls) with violation context banner, selectable `4-4-4-4 BOX` / `4-4-6 CALM` patterns (`BreathingExerciseEngine`), `INHALE` / `HOLD` / `EXHALE` / `REST` phases, cycle progress, optional haptic/sound cues, `DONE BREATHING` / `SNOOZE 2M` / `DISMISS` actions, plus a `TRY BREATHING` manual preview trigger on `HOME`.
+- **Play Store Compliance:** Gated behind `UsageAccessConsentDisclosureDialog` (`PACKAGE_USAGE_STATS`) and `Settings.canDrawOverlays()` with zero external transmission and zero `READ_CONTACTS`.
 
 ### 5.5 Non-Negotiable System Invariants
 - **Firmware v4.5 Contract:** Monotonic `rev` on tasks, timetable, and settings syncs; max 6 tasks, max 10 timetable slots, 1–15 char ASCII display labels; dual-path LAN UDP (`4210`) + AWS IoT MQTT/TLS (`8883`).
@@ -563,11 +564,11 @@ Nov 30          Dec 21             Jan 11          Jan 25          Feb 10   Feb 
 ```
 ====================================================================================================
 TEST EXECUTION REPORT: com.deskbot.os.FirmwareContractSyncTest
-DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RATE: 31 / 31 (100%)
+DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RATE: 33 / 33 (100%)
 ====================================================================================================
 ```
 
-- **Unit Test Coverage (`FirmwareContractSyncTest.kt`):** 31/31 passing (`0` failed, `0` skipped), covering ASCII sanitization, 1–15 char display labels, monotonic `rev`, task (max 6) & timetable (max 10) JSON contracts, uncalibrated battery (`batCalibrated: false`) & OTA payloads, 3s notification deduplication, `ONLY_MY_CHATS` vs `ALL_CHATS` policy, zero message storage, and Top-3 Apps filtering/sorting (`AppUsageHelper`).
+- **Unit Test Coverage (`FirmwareContractSyncTest.kt`):** 33/33 passing (`0` failed, `0` skipped), covering ASCII sanitization, 1–15 char display labels, monotonic `rev`, task (max 6) & timetable (max 10) JSON contracts, uncalibrated battery (`batCalibrated: false`) & OTA payloads, 3s notification deduplication, `ONLY_MY_CHATS` vs `ALL_CHATS` policy, zero message storage, Top-3 Apps filtering/sorting (`AppUsageHelper`), guided breathing phase/cycle math (`BreathingExerciseEngine`), and limit-violation trigger rules (`AppLimitEvaluator`).
 - **Debug APK Output:** `03_Android_App/app/build/outputs/apk/debug/app-debug.apk` (`BUILD SUCCESSFUL`).
 
 ### Open Action Register (Ahead of Review 2 & Final Viva)

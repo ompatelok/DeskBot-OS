@@ -541,4 +541,91 @@ class FirmwareContractSyncTest {
         assertEquals("1h 0m", com.deskbot.os.ui.AppUsageHelper.formatDuration(3_600_000L))
         assertEquals("20m", com.deskbot.os.ui.AppUsageHelper.formatDuration(1_200_000L))
     }
+
+    @Test
+    fun testBreathingEngine_boxAndCalmPhasesAndCompletion() {
+        val box = com.deskbot.os.service.BreathingPattern.BOX_4444
+        assertEquals(16, box.cycleDurationSec)
+
+        val t0 = com.deskbot.os.service.BreathingExerciseEngine.computeTickState(0, box, totalCycles = 3)
+        assertEquals(com.deskbot.os.service.BreathingPhase.INHALE, t0.phase)
+        assertEquals(4, t0.phaseSecondsLeft)
+        assertEquals(1, t0.cycleIndex)
+        assertFalse(t0.isComplete)
+
+        val t5 = com.deskbot.os.service.BreathingExerciseEngine.computeTickState(5, box, totalCycles = 3)
+        assertEquals(com.deskbot.os.service.BreathingPhase.HOLD, t5.phase)
+        assertEquals(3, t5.phaseSecondsLeft)
+
+        val calm = com.deskbot.os.service.BreathingPattern.CALM_446
+        val c10 = com.deskbot.os.service.BreathingExerciseEngine.computeTickState(10, calm, totalCycles = 3)
+        assertEquals(com.deskbot.os.service.BreathingPhase.EXHALE, c10.phase)
+        assertEquals(4, c10.phaseSecondsLeft)
+
+        val done = com.deskbot.os.service.BreathingExerciseEngine.computeTickState(48, box, totalCycles = 3)
+        assertTrue(done.isComplete)
+        assertEquals(1f, done.overallProgress, 0.001f)
+    }
+
+    @Test
+    fun testAppLimitEvaluator_triggerConditionsEnforced() {
+        val threshold = com.deskbot.os.work.AppLimitEvaluator.effectiveThresholdMinutes(
+            dailyBudgetMinutes = 30,
+            triggerCountToday = 1,
+            extensionMinutes = 10
+        )
+        assertEquals(40, threshold)
+
+        // Foreground matches + over threshold + cooldown elapsed -> triggers
+        assertTrue(
+            com.deskbot.os.work.AppLimitEvaluator.shouldTriggerViolation(
+                rulePackage = "com.instagram.android",
+                activeForegroundPkg = "com.instagram.android",
+                totalMinutes = 40,
+                effectiveThreshold = threshold,
+                elapsedSinceLastHijackMs = 300_000L,
+                cooldownMs = 300_000L,
+                isOverlayActive = false
+            )
+        )
+
+        // Different foreground app -> does not trigger
+        assertFalse(
+            com.deskbot.os.work.AppLimitEvaluator.shouldTriggerViolation(
+                rulePackage = "com.instagram.android",
+                activeForegroundPkg = "com.whatsapp",
+                totalMinutes = 45,
+                effectiveThreshold = threshold,
+                elapsedSinceLastHijackMs = 400_000L,
+                cooldownMs = 300_000L,
+                isOverlayActive = false
+            )
+        )
+
+        // Within cooldown -> does not trigger
+        assertFalse(
+            com.deskbot.os.work.AppLimitEvaluator.shouldTriggerViolation(
+                rulePackage = "com.instagram.android",
+                activeForegroundPkg = "com.instagram.android",
+                totalMinutes = 45,
+                effectiveThreshold = threshold,
+                elapsedSinceLastHijackMs = 120_000L,
+                cooldownMs = 300_000L,
+                isOverlayActive = false
+            )
+        )
+
+        // Overlay already active -> does not trigger
+        assertFalse(
+            com.deskbot.os.work.AppLimitEvaluator.shouldTriggerViolation(
+                rulePackage = "com.instagram.android",
+                activeForegroundPkg = "com.instagram.android",
+                totalMinutes = 45,
+                effectiveThreshold = threshold,
+                elapsedSinceLastHijackMs = 400_000L,
+                cooldownMs = 300_000L,
+                isOverlayActive = true
+            )
+        )
+    }
 }

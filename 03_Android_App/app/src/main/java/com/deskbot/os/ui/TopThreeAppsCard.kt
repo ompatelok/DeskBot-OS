@@ -29,12 +29,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.deskbot.os.AppUsageInfo
 import com.deskbot.os.UsageAccessConsentDisclosureDialog
 import com.deskbot.os.data.AppBlockingRule
 import com.deskbot.os.data.DeskBotDatabase
+import com.deskbot.os.service.BreathingOverlayService
+import com.deskbot.os.service.OverlayBreathingContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -96,6 +99,7 @@ fun TopThreeAppsDotMatrixCard(
     var topApps by remember { mutableStateOf<List<AppUsageInfo>>(emptyList()) }
     var hasUsagePermission by remember { mutableStateOf(false) }
     var showUsageDisclosure by remember { mutableStateOf(false) }
+    var showInAppBreathingPreview by remember { mutableStateOf(false) }
     var appToEditLimit by remember { mutableStateOf<AppUsageInfo?>(null) }
 
     fun checkUsagePermission(): Boolean {
@@ -222,8 +226,33 @@ fun TopThreeAppsDotMatrixCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("TOP 3 APPS // TODAY", style = DotMatrixType.SectionTitle)
-            Text("TAP TO SET LIMIT", style = DotMatrixType.RowMeta)
+            Column {
+                Text("TOP 3 APPS // TODAY", style = DotMatrixType.SectionTitle)
+                Text("TAP APP TO SET LIMIT", style = DotMatrixType.RowMeta)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(DotMatrixColors.AccentTint)
+                    .border(1.dp, DotMatrixColors.Accent.copy(alpha = 0.5f), CircleShape)
+                    .clickable {
+                        if (Settings.canDrawOverlays(context)) {
+                            val intent = Intent(context, BreathingOverlayService::class.java).apply {
+                                putExtra("TRIGGER_REASON", "MINDFUL PAUSE // PREVIEW")
+                                putExtra("APP_CONTEXT", "Manual breathing reset")
+                            }
+                            ContextCompat.startForegroundService(context, intent)
+                        } else {
+                            showInAppBreathingPreview = true
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = "TRY BREATHING",
+                    style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -459,5 +488,20 @@ fun TopThreeAppsDotMatrixCard(
                 context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             }
         )
+    }
+
+    if (showInAppBreathingPreview) {
+        Dialog(
+            onDismissRequest = { showInAppBreathingPreview = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            OverlayBreathingContent(
+                reason = "MINDFUL PAUSE // PREVIEW",
+                appContextText = "Enable Display Overlay for cross-app breaks",
+                onDone = { showInAppBreathingPreview = false },
+                onSnooze2Min = { showInAppBreathingPreview = false },
+                onDismiss = { showInAppBreathingPreview = false }
+            )
+        }
     }
 }

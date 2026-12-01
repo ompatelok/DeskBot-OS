@@ -31,4 +31,12 @@ class AnalyticsViewModel(database: DeskBotDatabase) : ViewModel() {
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
         )
+
+    val appLimitBreaks: StateFlow<List<AppLimitBreakEvent>> = database.appLimitBreakEventDao()
+        .getAllEventsFlow()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
 }

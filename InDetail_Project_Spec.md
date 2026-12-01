@@ -6,8 +6,8 @@ PROJECT:        DeskBot OS — Smart Posture, Wellness & Tactile Notification Co
 CANDIDATE:      Om Kasvala | B.Tech. ICT (Semester 8, Academic Year 2026–27)
 INSTITUTION:    Marwadi University, Department of Information & Communication Technology
 COURSE CODE:    01CT3801 — Major Project
-DOCUMENT VER:   v4.5-Master (Hardened Sem 8 Release)
-DATE:           November 25, 2026
+DOCUMENT VER:   v4.6-Master (Hardened Sem 8 Release)
+DATE:           December 2, 2026
 ====================================================================================================
 ```
 
@@ -394,15 +394,20 @@ app/src/main/java/com/deskbot/os/
 │   ├── FilterEntities.kt               # Room entities: AllowedConversationEntity, DiscoveredChatEntity
 │   ├── FilterDao.kt                    # Data Access Object for allowlist, nicknames, muting
 │   ├── PostureEntities.kt              # Room entities for posture telemetry & daily summary reports
-│   └── PostureDao.kt                   # DAO for historical aggregations and compliance statistics
+│   ├── PostureDao.kt                   # DAO for historical aggregations and compliance statistics
+│   ├── AppBlockingRule.kt              # Daily focus budget rules per package (Room v9)
+│   └── AppLimitBreakEvent.kt           # Focus budget breach audit log (Room v9)
+├── work/
+│   └── AppBudgetTrackingWorker.kt      # UsageStatsManager budget monitor -> BreathingOverlayService
 └── ui/
-    ├── DotMatrixTheme.kt               # Pure #000000, #00F0FF accent, monospace telemetry, 4dp grid
-    ├── OledPreviewCard.kt              # Pixel-exact 128x64 Canvas matrix (5x7 glyphs, live keystrokes)
-    ├── HomeScreen.kt                   # Posture hero card, eye/water metric tiles, bridge row
-    ├── BridgeScreen.kt                 # Progressive ONLY MY CHATS | ALL CHATS, nickname bottom sheet
-    ├── DeskScreen.kt                   # Segmented TASKS | TIMETABLE sync manager (6 tasks, 10 events)
-    ├── ReportScreen.kt                 # Segmented TODAY | 7 DAYS ergonomic compliance & penalty charts
-    └── OnboardingAndSettings.kt        # 3-step privacy disclosure flow & hardware settings sheet
+    ├── DotMatrixTheme.kt               # Pure #000000, #00F0FF accent, monospace telemetry, 4dp grid, haptics
+    ├── OledPreviewCard.kt              # Pixel-exact 128x64 Canvas matrix (5x7 glyphs, Crossfade, pixel grid)
+    ├── HomeScreen.kt                   # Posture hero, eye/water tiles, Top-3 Apps card, bridge row, latency pill
+    ├── TopThreeAppsCard.kt             # Tactile Top-3 Apps Used & daily focus budget editor (UsageStatsManager)
+    ├── BridgeScreen.kt                 # Progressive ONLY MY CHATS | ALL CHATS, nickname sheet, OLED Test Sender
+    ├── DeskScreen.kt                   # Segmented TASKS (max 6) | TIMETABLE (max 10) sync with monotonic rev
+    ├── ReportScreen.kt                 # TODAY | 7 DAYS posture, app budget breaks, latency & Intent export
+    └── OnboardingAndSettings.kt        # 3-step privacy disclosure, OTA window trigger, pixel grid toggle
 ```
 
 ### 5.1 Tactile Dot Matrix Visual Design System (`DotMatrixTheme.kt`)
@@ -453,6 +458,17 @@ app/src/main/java/com/deskbot/os/
 - **Progressive Allowlist Architecture:**
   - `ONLY MY CHATS` Mode: Messages are forwarded exclusively if the sender matches an active entry in `allowed_conversations` (supporting `EXACT`, `CONTAINS`, `STARTS_WITH`, and `REGEX` patterns).
   - `ALL CHATS` Mode: First-time switch displays a mandatory confirmation bottom sheet (`"Forward every chat?"`). Allows all incoming WhatsApp messages while continuing to respect individually muted chats and applying saved ASCII nicknames.
+- **Deduplication & Heartbeat:** In-memory ≤3s duplicate suppression (`NotificationBridgePolicy.isDuplicateWithinWindow`) + group-summary filtering + ~60s listener heartbeat.
+
+### 5.4 Top-3 Apps Used & Daily Focus Budgets (`TopThreeAppsCard.kt`, `AppBudgetTrackingWorker.kt`)
+- **On-Device Usage Telemetry:** Queries `UsageStatsManager` (`queryAndAggregateUsageStats` + `queryEvents` for active foreground sessions), filters out launchers/system UI/input methods/self, and ranks the top 3 apps used today.
+- **Configurable Daily Budgets:** Users tap any of the top 3 apps on `HOME` to set a daily focus budget (`AppBlockingRule` in Room v9). Exceeding a budget triggers `BreathingOverlayService` (`SYSTEM_ALERT_WINDOW`) and logs an `AppLimitBreakEvent` surfaced in `REPORT`.
+- **Play Store Compliance:** Gated behind `UsageAccessConsentDisclosureDialog` explaining local-only `PACKAGE_USAGE_STATS` evaluation with zero external transmission and zero `READ_CONTACTS`.
+
+### 5.5 Non-Negotiable System Invariants
+- **Firmware v4.5 Contract:** Monotonic `rev` on tasks, timetable, and settings syncs; max 6 tasks, max 10 timetable slots, 1–15 char ASCII display labels; dual-path LAN UDP (`4210`) + AWS IoT MQTT/TLS (`8883`).
+- **Uncalibrated Battery Gate:** `BATTERY_ADC_CALIBRATED = false` (`batCalibrated: false`) enforces `--` on SH1106 OLED and Android HUD/Settings until the hardware voltage divider is calibrated.
+- **Zero-Storage Privacy:** Zero chat/message history stored in Room or SharedPreferences; zero `READ_CONTACTS`.
 
 ---
 
@@ -542,29 +558,27 @@ Nov 30          Dec 21             Jan 11          Jan 25          Feb 10   Feb 
 
 ---
 
-## 7. Verification & Quality Assurance Summary
+## 7. Verification, Quality Assurance & Risk Register
 
 ```
 ====================================================================================================
 TEST EXECUTION REPORT: com.deskbot.os.FirmwareContractSyncTest
-DATE: November 25, 2026 | BUILD STATUS: SUCCESSFUL | PASS RATE: 15 / 15 (100%)
-====================================================================================================
-[PASS] testAsciiSanitizer_BasicAscii_Unchanged
-[PASS] testAsciiSanitizer_NonAsciiCharacters_ReplacedWithQuestionMark
-[PASS] testAsciiSanitizer_Emojis_Stripped
-[PASS] testAsciiSanitizer_LengthTruncation_Enforced
-[PASS] testAsciiSanitizer_CustomNickname_OverridesSender
-[PASS] testMqttContract_TimetableSyncPayload_ValidJsonStructure
-[PASS] testMqttContract_TimetableSyncPayload_DayOfWeekValuesValid
-[PASS] testMqttContract_TimetableSyncPayload_ClearAllEventsStructure
-[PASS] testMqttContract_TasksSyncPayload_MaxLimitEnforced
-[PASS] testMqttContract_TasksSyncPayload_ClearAllTasksStructure
-[PASS] testNotificationBridgePolicy_OnlyMyChatsMode_AllowsOnlyMatches
-[PASS] testNotificationBridgePolicy_AllChatsMode_AllowsAllNonMuted
-[PASS] testNotificationBridgePolicy_AllChatsMode_RespectsMutedChats
-[PASS] testNotificationBridgePolicy_PatternMatchingModes_EvaluatedCorrectly
-[PASS] testNotificationBridgePolicy_AsciiSanitization_Integrated
+DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RATE: 31 / 31 (100%)
 ====================================================================================================
 ```
+
+- **Unit Test Coverage (`FirmwareContractSyncTest.kt`):** 31/31 passing (`0` failed, `0` skipped), covering ASCII sanitization, 1–15 char display labels, monotonic `rev`, task (max 6) & timetable (max 10) JSON contracts, uncalibrated battery (`batCalibrated: false`) & OTA payloads, 3s notification deduplication, `ONLY_MY_CHATS` vs `ALL_CHATS` policy, zero message storage, and Top-3 Apps filtering/sorting (`AppUsageHelper`).
+- **Debug APK Output:** `03_Android_App/app/build/outputs/apk/debug/app-debug.apk` (`BUILD SUCCESSFUL`).
+
+### Open Action Register (Ahead of Review 2 & Final Viva)
+- **`[Fix Now]`**:
+  - Replace deprecated `Icons.Filled.KeyboardArrowRight` in `HomeScreen.kt` with `Icons.AutoMirrored.Filled.KeyboardArrowRight` (cosmetic lint warning).
+  - Verify `TopThreeAppsDotMatrixCard` live polling and `BreathingOverlayService` takeover on physical Android 15 device after granting `PACKAGE_USAGE_STATS` and `SYSTEM_ALERT_WINDOW`.
+- **`[Keep Gated Until Hardware/PCB]`**:
+  - `BATTERY_ADC_CALIBRATED = false` (`batCalibrated: false`, `--` on OLED and Android HUD/Settings) until the 100 kΩ / 220 kΩ voltage divider on `A0` is wired and two-point calibrated on the custom PCB.
+- **`[Measure for Viva]`**:
+  - Dual-path transport latency benchmarks: LAN UDP (`port 4210`) vs. AWS IoT Core MQTT/TLS (`port 8883`) under Wi-Fi congestion.
+  - ESP8266 current draw across active OLED (`85–110 mA`), dimmed OLED (`~65 mA`), and modem-sleep (`28–35 mA`) on 1200 mAh LiPo.
+  - 10-volunteer posture classification accuracy across lighting conditions (`core_posture.py` RF/MLP + Spine Ratio safeguard).
 
 *Author: Om Kasvala — Marwadi University ICT Department — DeskBot OS Capstone Project*

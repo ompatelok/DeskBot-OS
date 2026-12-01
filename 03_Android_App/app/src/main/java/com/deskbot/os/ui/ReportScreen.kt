@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.deskbot.os.data.AppLimitBreakEvent
 import com.deskbot.os.data.DailySummaryEntity
 import com.deskbot.os.data.PostureEntity
 import java.text.SimpleDateFormat
@@ -35,6 +36,7 @@ fun ReportScreen(
     hydrationStreak: Int,
     waterCountToday: Int,
     latencyMs: Long = -1L,
+    appLimitBreaks: List<AppLimitBreakEvent> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableStateOf(ReportTab.TODAY) }
@@ -214,6 +216,35 @@ fun ReportScreen(
             }
         }
 
+        // App Focus Budget Breaks Card
+        DotMatrixCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("APP BUDGET BREAKS", style = DotMatrixType.SectionTitle)
+                Text(
+                    text = "${appLimitBreaks.size} TOTAL",
+                    style = DotMatrixType.ChipLabel.copy(
+                        color = if (appLimitBreaks.isEmpty()) DotMatrixColors.Ok else DotMatrixColors.Bad
+                    )
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            if (appLimitBreaks.isEmpty()) {
+                Text("No app focus budget limits exceeded.", style = DotMatrixType.RowMeta)
+            } else {
+                appLimitBreaks.take(3).forEach { evt ->
+                    ReportBreakdownRow(
+                        label = evt.appName.uppercase(),
+                        value = "${evt.usageMinutesAtTrigger}m / ${evt.thresholdMinutes}m",
+                        valueColor = DotMatrixColors.Bad
+                    )
+                }
+            }
+        }
+
         // Transport Latency Card
         DotMatrixCard {
             Text("TRANSPORT", style = DotMatrixType.SectionTitle)
@@ -273,6 +304,7 @@ fun ReportScreen(
                     appendLine("Generated: ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())}")
                     appendLine("Focus Avg Today: ${avgFocusToday}%")
                     appendLine("Hydration: $waterCountToday today · ${hydrationStreak}d streak")
+                    appendLine("App Budget Breaks: ${appLimitBreaks.size}")
                     appendLine("Transport Latency: ${if (latencyMs > 0) "${latencyMs}ms" else "N/A"}")
                     appendLine("Note: Zero message history stored.")
                 }

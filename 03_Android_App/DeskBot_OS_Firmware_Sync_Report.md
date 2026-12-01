@@ -5,8 +5,8 @@
 SYSTEM:         DeskBot OS — Companion App & Cyber-Physical Terminal Sync Status
 FIRMWARE:       v4.5 (DeskBot_Final.ino)
 ANDROID APP:    v4.5 / Room Database v9 (03_Android_App)
-DATE:           November 28, 2026
-STATUS:         FULLY SYNCHRONIZED & TEST-VERIFIED (18/18 UNIT TESTS PASSING)
+DATE:           December 2, 2026
+STATUS:         FULLY SYNCHRONIZED & TEST-VERIFIED (31/31 UNIT TESTS PASSING)
 ====================================================================================================
 ```
 
@@ -17,7 +17,7 @@ STATUS:         FULLY SYNCHRONIZED & TEST-VERIFIED (18/18 UNIT TESTS PASSING)
 The interface contracts between the **Android Companion Application (`03_Android_App`)** and the **ESP8266 Cyber-Physical Terminal (`DeskBot_Final.ino`)** are completely aligned and verified as of November 25, 2026:
 - **Firmware Status:** Firmware `v4.5` (`DeskBot_Final.ino`) is fully deployed with non-blocking audio sequencing (`D6`), debounced capacitive touch recognition (`D5`), LittleFS flash persistence, and active multi-layer SH1106 OLED rendering.
 - **Android App Status:** Upgraded to the **Tactile Dot Matrix** visual system (`DotMatrixTheme.kt`), Room Database v9, pixel-exact 128×64 OLED canvas preview (`OledPreviewCard.kt`), and Play Store-compliant WhatsApp notification bridge with anti-backlog guarantees.
-- **Contract Verification:** All 15 unit tests in `com.deskbot.os.FirmwareContractSyncTest` execute with 100% pass rate, validating ASCII sanitization, task/timetable JSON schemas, clear payloads, and progressive allowlist policies.
+- **Contract Verification:** All 31 unit tests in `com.deskbot.os.FirmwareContractSyncTest` execute with 100% pass rate, validating ASCII sanitization, monotonic `rev`, task/timetable JSON schemas, clear payloads, progressive allowlist policies, 3s dedup, and Top-3 Apps filtering.
 
 ---
 

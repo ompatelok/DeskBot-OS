@@ -70,6 +70,7 @@ import com.deskbot.os.ui.DailySummaryEmbed
 import com.deskbot.os.ui.AnalyticsViewModel
 import com.deskbot.os.ui.AnalyticsViewModelFactory
 import com.deskbot.os.ui.PostureTrendsChart
+import com.deskbot.os.ui.TopThreeAppsDotMatrixCard
 import com.deskbot.os.work.AppBudgetTrackingWorker
 import com.deskbot.os.work.DailySummaryWorker
 import com.deskbot.os.work.DataRetentionWorker
@@ -276,6 +277,7 @@ class MainActivity : ComponentActivity() {
             )
             val historyLogs by analyticsViewModel.historyLogs.collectAsState()
             val dailySummaries by analyticsViewModel.dailySummaries.collectAsState()
+            val appLimitBreaks by analyticsViewModel.appLimitBreaks.collectAsState()
 
             LaunchedEffect(connectionState, reminderSettings) {
                 StandaloneReminderScheduler.scheduleReminders(
@@ -323,6 +325,7 @@ class MainActivity : ComponentActivity() {
                 isDndActive = isDndActive,
                 historyLogs = historyLogs,
                 dailySummaries = dailySummaries,
+                appLimitBreaks = appLimitBreaks,
                 reminderSettings = reminderSettings,
                 shouldShowDailySummary = shouldShowDailySummary
             )
@@ -361,6 +364,7 @@ fun MainAppContainer(
     isDndActive: Boolean,
     historyLogs: List<PostureEntity>,
     dailySummaries: List<DailySummaryEntity>,
+    appLimitBreaks: List<AppLimitBreakEvent> = emptyList(),
     reminderSettings: ReminderSettings,
     shouldShowDailySummary: MutableState<Boolean>
 ) {
@@ -642,6 +646,9 @@ fun MainAppContainer(
                             transportLabel = transportLabel,
                             latencyMs = transportLatencyMs,
                             showPixelGrid = showPixelGrid,
+                            topAppsSlot = {
+                                TopThreeAppsDotMatrixCard(database = database)
+                            },
                             onRefreshConnection = {
                                 mqttManager.forceReconnect()
                                 Toast.makeText(context, "Refreshing telemetry...", Toast.LENGTH_SHORT).show()
@@ -820,7 +827,8 @@ fun MainAppContainer(
                             dailySummaries = dailySummaries,
                             hydrationStreak = hydrationStreak,
                             waterCountToday = waterCountToday,
-                            latencyMs = transportLatencyMs
+                            latencyMs = transportLatencyMs,
+                            appLimitBreaks = appLimitBreaks
                         )
                     }
 

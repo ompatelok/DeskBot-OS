@@ -4,8 +4,8 @@
 ====================================================================================================
 PROJECT:        DeskBot OS — Android Companion Application (03_Android_App)
 DOCUMENT:       Tactile Dot Matrix UI Upgrade & Notification Bridge Verification Walkthrough
-DATE:           November 30, 2026
-TEST STATUS:    22/22 UNIT TESTS PASSING | DEBUG APK ASSEMBLE CLEAN
+DATE:           December 2, 2026
+TEST STATUS:    31/31 UNIT TESTS PASSING | DEBUG APK ASSEMBLE CLEAN
 ====================================================================================================
 ```
 
@@ -155,8 +155,8 @@ com.deskbot.os.FirmwareContractSyncTest
   [PASS] testAsciiSanitizer_normalizesSmartQuotesAndDashes
   [PASS] testAsciiSanitizer_fallbacksForEmptyOrBlank
 
-BUILD SUCCESSFUL in 18s
-22 tests completed, 0 failed, 0 skipped.
+BUILD SUCCESSFUL in 1m 7s
+31 tests completed, 0 failed, 0 skipped.
 ```
 
 ### 3.2 Binary Output
@@ -220,5 +220,8 @@ BUILD SUCCESSFUL in 18s
    - Added an interactive **OLED TEST SENDER** card with 1–15 char ASCII sender and 38-char message preview + live QoS 0 dispatch.
 4. **Desk Management Validation (`DeskScreen.kt`):**
    - Added live `title/23` and `category/7` character counters, inline max-length error styling, animated checkbox color transition, and `6/6 LIMIT REACHED` button state.
-5. **Verification (`FirmwareContractSyncTest.kt`):**
-   - Added 4 new tests (3s dedup drop/allow, transport state enum, 6-task max limit) bringing the suite to **22/22 passing**.
+5. **Top-3 Apps Used & Focus Budgets (`TopThreeAppsCard.kt`, `AnalyticsViewModel.kt`, `ReportScreen.kt`):**
+   - Restored Top-3 Apps Used into the Tactile Dot Matrix `HOME` screen using `UsageStatsManager` (`PACKAGE_USAGE_STATS`) and Room v9 (`AppBlockingRule`), with tap-to-edit daily budgets and `BreathingOverlayService` (`SYSTEM_ALERT_WINDOW`) prompt.
+   - Wired `appLimitBreaks` into `AnalyticsViewModel` and `ReportScreen` (plus `EXPORT SUMMARY`).
+6. **Verification (`FirmwareContractSyncTest.kt`):**
+   - Verified **31/31 passing** unit tests (including `testTopThreeApps_filtersSystemAndSortsDescending`, 3s dedup, monotonic `rev`, 1–15 char labels, and 6-task/10-event limits) and clean `:app:assembleDebug`.

@@ -45,6 +45,7 @@ fun HomeScreen(
     transportLabel: String = "OFFLINE",
     latencyMs: Long = -1L,
     showPixelGrid: Boolean = false,
+    topAppsSlot: @Composable () -> Unit = {},
     onRefreshConnection: () -> Unit,
     onNavigateToBridge: () -> Unit,
     onNavigateToDesk: () -> Unit,
@@ -298,7 +299,10 @@ fun HomeScreen(
             }
         }
 
-        // 4. Compact Bridge Status Row (jumps straight to BRIDGE)
+        // 4. Top-3 Apps Used & Daily Focus Budgets
+        topAppsSlot()
+
+        // 5. Compact Bridge Status Row (jumps straight to BRIDGE)
         val bridgeLive = isOnline && isNotifPermissionGranted && bridgePrefs.consentGranted && bridgePrefs.isBridgeActive()
         val bridgeStatusText = when {
             !isNotifPermissionGranted || !bridgePrefs.consentGranted -> "SETUP REQUIRED"

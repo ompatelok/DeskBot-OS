@@ -517,4 +517,28 @@ class FirmwareContractSyncTest {
         assertEquals(10, eArr.length())
         for (i in 0 until eArr.length()) assertTrue(eArr.getJSONObject(i).getString("title").length in 1..15)
     }
+
+    @Test
+    fun testTopThreeApps_filtersSystemAndSortsDescending() {
+        val usageMap = mapOf(
+            "com.deskbot.os" to 900_000L,
+            "com.android.systemui" to 800_000L,
+            "com.google.android.apps.nexuslauncher" to 700_000L,
+            "com.instagram.android" to 3_600_000L,
+            "com.google.android.youtube" to 2_400_000L,
+            "com.whatsapp" to 1_200_000L,
+            "com.twitter.android" to 600_000L,
+            "com.tiny.app" to 3_000L
+        )
+        val top3 = com.deskbot.os.ui.AppUsageHelper.selectTopThreeApps(
+            usageMap = usageMap,
+            selfPackage = "com.deskbot.os"
+        )
+        assertEquals(3, top3.size)
+        assertEquals("com.instagram.android", top3[0].first)
+        assertEquals("com.google.android.youtube", top3[1].first)
+        assertEquals("com.whatsapp", top3[2].first)
+        assertEquals("1h 0m", com.deskbot.os.ui.AppUsageHelper.formatDuration(3_600_000L))
+        assertEquals("20m", com.deskbot.os.ui.AppUsageHelper.formatDuration(1_200_000L))
+    }
 }

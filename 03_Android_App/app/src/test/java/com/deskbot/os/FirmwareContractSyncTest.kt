@@ -417,4 +417,104 @@ class FirmwareContractSyncTest {
         val tasksArr = json.getJSONArray("tasks")
         assertEquals(6, tasksArr.length())
     }
+
+    // ---------- v4.5 rev / freshness / heartbeat contract ----------
+
+    @Test
+    fun testRev_isStrictlyIncreasing_evenWithinSameSecond() {
+        val a = FirmwareContract.nextRev(nowSec = 1_800_000_000L)
+        val b = FirmwareContract.nextRev(nowSec = 1_800_000_000L)
+        val c = FirmwareContract.nextRev(nowSec = 1_799_999_000L) // clock went backwards
+        assertTrue(b > a)
+        assertTrue(c > b)
+    }
+
+    @Test
+    fun testRev_includedOnTasksTimetableAndIntervalsPayloads_includingClear() {
+        val tasks = FirmwareContract.withRev(buildTasksMqttPayload(emptyList()), rev = 1_800_000_001L)
+        val tasksClear = FirmwareContract.withRev(buildTasksMqttPayload(emptyList(), clear = true), rev = 1_800_000_002L)
+        val tt = FirmwareContract.withRev(TimetableSyncManager.buildMqttPayload(emptyList()), rev = 1_800_000_003L)
+        val ttClear = FirmwareContract.withRev(TimetableSyncManager.buildMqttPayload(emptyList(), clear = true), rev = 1_800_000_004L)
+
+        assertEquals(1_800_000_001L, JSONObject(tasks).getLong("rev"))
+        assertTrue(JSONObject(tasks).has("tasks"))
+        assertEquals(1_800_000_002L, JSONObject(tasksClear).getLong("rev"))
+        assertTrue(JSONObject(tasksClear).getBoolean("clear"))
+        assertEquals(1_800_000_003L, JSONObject(tt).getLong("rev"))
+        assertEquals(1_800_000_004L, JSONObject(ttClear).getLong("rev"))
+        assertTrue(JSONObject(ttClear).getBoolean("clear"))
+
+        // Default rev is wall-clock seconds (settings/intervals uses the same nextRev())
+        val before = System.currentTimeMillis() / 1000L
+        val rev = JSONObject(FirmwareContract.withRev("{\"eyeIntervalMin\":20}")).getLong("rev")
+        assertTrue(rev >= before)
+    }
+
+    @Test
+    fun testNotificationPayload_hasIdTsAgeS_andNoExtraFields() {
+        val eventMs = 1_800_000_000_000L
+        val nowMs = eventMs + 4_200L
+        val json = JSONObject(
+            FirmwareContract.buildNotificationPayload("WhatsApp", "Mom", "Reach home safe!", eventMs, nowMs, id = "evt-1")!!
+        )
+        assertEquals("evt-1", json.getString("id"))
+        assertEquals(1_800_000_000L, json.getLong("ts"))
+        assertEquals(4L, json.getLong("ageS"))
+        assertEquals("WhatsApp", json.getString("source"))
+        assertEquals("Mom", json.getString("sender"))
+        assertEquals("Reach home safe!", json.getString("msg"))
+    }
+
+    @Test
+    fun testNotificationEventIds_areUnique() {
+        val ids = (1..200).map { FirmwareContract.newEventId(1_800_000_000L) }.toSet()
+        assertEquals(200, ids.size)
+    }
+
+    @Test
+    fun testNotificationPayload_droppedWhenOlderThan90sAtPublishTime() {
+        val eventMs = 1_800_000_000_000L
+        // Exactly 90s is still fresh (ageS == 90)
+        val atLimit = FirmwareContract.buildNotificationPayload("WhatsApp", "Mom", "hi", eventMs, eventMs + 90_000L)
+        assertNotNull(atLimit)
+        assertEquals(90L, JSONObject(atLimit!!).getLong("ageS"))
+        // Doze-delayed: fresh at callback, expired by the time we publish
+        assertTrue(FirmwareContract.isFresh(eventMs, eventMs + 5_000L))
+        assertNull(FirmwareContract.buildNotificationPayload("WhatsApp", "Mom", "hi", eventMs, eventMs + 90_001L))
+        assertNull(FirmwareContract.buildNotificationPayload("WhatsApp", "Mom", "hi", eventMs, eventMs + 300_000L))
+    }
+
+    @Test
+    fun testListenerHeartbeatPayload_isMinimalAndHasNoMessageText() {
+        val json = JSONObject(FirmwareContract.listenerHeartbeatPayload())
+        assertEquals(setOf("listener"), json.keys().asSequence().toSet())
+        assertTrue(json.getBoolean("listener"))
+    }
+
+    @Test
+    fun testLabels_trimmedNonEmptyAscii_1to15Chars() {
+        assertEquals("Hello", copyAsciiLabel("  Hello  ", "X"))
+        assertEquals("Task", copyAsciiLabel("\u2764\uFE0F", "Task"))
+        assertEquals("FOCUS", copyAsciiLabel(null, "FOCUS"))
+        val long = copyAsciiLabel("A very long label that overflows", "X")
+        assertEquals(15, long.length)
+        assertEquals(long, long.trim())
+        assertTrue(long.all { it.code in 32..126 })
+    }
+
+    @Test
+    fun testPayloadLabelsAndLimits_enforcedOnBuilders() {
+        val tasks = (1..9).map { DeskTask(id = "t$it", title = "Extremely long task title number $it", category = "CATEGORY$it", deadlineEpochMs = 0L, isCompleted = false) }
+        val tArr = JSONObject(buildTasksMqttPayload(tasks)).getJSONArray("tasks")
+        assertEquals(6, tArr.length())
+        for (i in 0 until tArr.length()) {
+            val o = tArr.getJSONObject(i)
+            assertTrue(o.getString("title").length in 1..15)
+            assertTrue(o.getString("category").length in 1..15)
+        }
+        val events = (1..14).map { DeskTimetableEvent(title = "Very long timetable entry $it", dayOfWeek = -1, hour = 9, minute = it) }
+        val eArr = JSONObject(TimetableSyncManager.buildMqttPayload(events)).getJSONArray("events")
+        assertEquals(10, eArr.length())
+        for (i in 0 until eArr.length()) assertTrue(eArr.getJSONObject(i).getString("title").length in 1..15)
+    }
 }

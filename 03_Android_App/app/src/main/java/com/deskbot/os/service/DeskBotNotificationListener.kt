@@ -16,7 +16,10 @@ import com.deskbot.os.util.AsciiSanitizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -163,6 +166,7 @@ class DeskBotNotificationListener : NotificationListenerService() {
     // 3-second in-memory deduplication to suppress rapid-fire duplicate notifications
     private var lastNotifKey: String = ""
     private var lastNotifKeyTime: Long = 0L
+    private var heartbeatJob: Job? = null
 
     companion object {
         private const val TAG = "DeskBotNotifBridge"
@@ -170,6 +174,7 @@ class DeskBotNotificationListener : NotificationListenerService() {
         const val PKG_WHATSAPP_BUSINESS = "com.whatsapp.w4b"
         val ALLOWED_PACKAGES = setOf(PKG_WHATSAPP, PKG_WHATSAPP_BUSINESS)
         const val MAX_NOTIFICATION_AGE_MS = 90_000L // 90 seconds max freshness
+        const val HEARTBEAT_INTERVAL_MS = 60_000L
     }
 
     override fun onCreate() {
@@ -180,8 +185,26 @@ class DeskBotNotificationListener : NotificationListenerService() {
         Log.i(TAG, "DeskBotNotificationListener initialized at $serviceStartTimeMs")
     }
 
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        heartbeatJob?.cancel()
+        heartbeatJob = serviceScope.launch {
+            while (isActive) {
+                MqttManager.getInstance(applicationContext).publishListenerHeartbeat()
+                delay(HEARTBEAT_INTERVAL_MS)
+            }
+        }
+    }
+
+    override fun onListenerDisconnected() {
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        super.onListenerDisconnected()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        heartbeatJob?.cancel()
         serviceScope.cancel()
     }
 
@@ -208,6 +231,8 @@ class DeskBotNotificationListener : NotificationListenerService() {
         }
 
         val notification = sbn.notification ?: return
+        // Wall-clock event time captured at callback (postTime when available)
+        val eventTimeMs = if (postTime > 0) postTime else now
 
         // Filter out ongoing background tasks (calls, audio playback, file downloads)
         if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) {
@@ -223,7 +248,7 @@ class DeskBotNotificationListener : NotificationListenerService() {
 
         serviceScope.launch {
             try {
-                processWhatsAppNotification(packageName, notification)
+                processWhatsAppNotification(packageName, notification, eventTimeMs)
             } catch (e: Exception) {
                 Log.e(TAG, "Error processing WhatsApp notification: ${e.message}", e)
             }
@@ -232,7 +257,8 @@ class DeskBotNotificationListener : NotificationListenerService() {
 
     private suspend fun processWhatsAppNotification(
         packageName: String,
-        notification: Notification
+        notification: Notification,
+        eventTimeMs: Long
     ) {
         val prefs = consentManager.getBridgePreferencesNow()
 
@@ -314,13 +340,14 @@ class DeskBotNotificationListener : NotificationListenerService() {
             }
 
             is NotificationBridgePolicy.Decision.Forward -> {
-                val tsSeconds = nowEpochMs / 1000L
+                val tsSeconds = eventTimeMs / 1000L
                 Log.i(TAG, "Dispatching (${prefs.allowlistMode}): '${decision.sender}' | '${decision.message}'")
                 val dispatched = MqttManager.getInstance(applicationContext).publishLiveNotification(
                     source = "WhatsApp",
                     sender = decision.sender,
                     msg = decision.message,
-                    ts = tsSeconds
+                    ts = tsSeconds,
+                    eventTimeMs = eventTimeMs
                 )
                 if (dispatched) {
                     consentManager.incrementForwardedToday()

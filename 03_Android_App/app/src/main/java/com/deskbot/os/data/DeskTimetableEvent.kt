@@ -128,7 +128,7 @@ object TimetableSyncManager {
                         put("day", ev.dayOfWeek)
                         put("hour", ev.hour.coerceIn(0, 23))
                         put("minute", ev.minute.coerceIn(0, 59))
-                        put("title", AsciiSanitizer.sanitizeTimetableTitle(ev.title))
+                        put("title", com.deskbot.os.copyAsciiLabel(AsciiSanitizer.sanitizeTimetableTitle(ev.title), "Event"))
                     }
                     array.put(obj)
                 }

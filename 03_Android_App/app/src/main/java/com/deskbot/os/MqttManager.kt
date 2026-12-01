@@ -477,9 +477,16 @@ class MqttManager private constructor(context: Context) {
         source: String,
         sender: String,
         msg: String,
-        ts: Long = System.currentTimeMillis() / 1000L
+        ts: Long = System.currentTimeMillis() / 1000L,
+        eventTimeMs: Long = ts * 1000L
     ): Boolean {
         val now = System.currentTimeMillis()
+
+        // Freshness gate (early): never queue/publish stale events (Doze-delayed, backlog, etc.)
+        if (!FirmwareContract.isFresh(eventTimeMs, now)) {
+            Log.w(TAG, "[Live Anti-Backlog] Dropping stale notification for '$sender' (age>${FirmwareContract.MAX_NOTIF_AGE_S}s)")
+            return false
+        }
 
         if (!isBrokerConnected) {
             Log.w(TAG, "[Live Anti-Backlog] Dropping notification for '$sender' (Broker not connected)")
@@ -496,16 +503,23 @@ class MqttManager private constructor(context: Context) {
             return false
         }
 
+        // Re-check freshness immediately before publish (final gate)
+        val publishNow = System.currentTimeMillis()
+        val payload = FirmwareContract.buildNotificationPayload(
+            source = com.deskbot.os.util.AsciiSanitizer.sanitize(source, 11, "WhatsApp"),
+            sender = com.deskbot.os.util.AsciiSanitizer.sanitizeSender(sender),
+            msg = com.deskbot.os.util.AsciiSanitizer.sanitizeMessage(msg),
+            eventTimeMs = eventTimeMs,
+            nowMs = publishNow
+        )
+        if (payload == null) {
+            Log.w(TAG, "[Live Anti-Backlog] Dropping expired notification for '$sender' right before publish")
+            return false
+        }
+
         lastLiveNotifDispatchTime = now
         lastLiveNotifSender = sender
         lastLiveNotifMsg = msg
-
-        val payload = JSONObject().apply {
-            put("source", com.deskbot.os.util.AsciiSanitizer.sanitize(source, 11, "WhatsApp"))
-            put("sender", com.deskbot.os.util.AsciiSanitizer.sanitizeSender(sender))
-            put("msg", com.deskbot.os.util.AsciiSanitizer.sanitizeMessage(msg))
-            put("ts", ts)
-        }.toString()
 
         managerScope.launch {
             try {
@@ -521,8 +535,24 @@ class MqttManager private constructor(context: Context) {
         return true
     }
 
+    /**
+     * Lightweight listener liveness beacon: {"listener":true}. No message text, QoS 0, never queued.
+     */
+    fun publishListenerHeartbeat(): Boolean {
+        if (!isBrokerConnected) return false
+        val payload = FirmwareContract.listenerHeartbeatPayload()
+        managerScope.launch {
+            try {
+                mqttClient?.publishString(payload, TOPIC_NOTIF_STREAM, AWSIotMqttQos.QOS0)
+            } catch (e: Exception) {
+                Log.e(TAG, "Listener heartbeat publish error: ${e.message}", e)
+            }
+        }
+        return true
+    }
+
     fun publishTimetableSync(timetablePayload: String) {
-        enqueueOrPublish(TOPIC_TIMETABLE_SYNC, timetablePayload, AWSIotMqttQos.QOS1)
+        enqueueOrPublish(TOPIC_TIMETABLE_SYNC, FirmwareContract.withRev(timetablePayload), AWSIotMqttQos.QOS1)
     }
 
     fun publishDND(enabled: Boolean) {
@@ -541,7 +571,7 @@ class MqttManager private constructor(context: Context) {
     }
 
     fun publishTaskSync(taskPayload: String) {
-        enqueueOrPublish(TOPIC_TASKS_SYNC, taskPayload, AWSIotMqttQos.QOS1)
+        enqueueOrPublish(TOPIC_TASKS_SYNC, FirmwareContract.withRev(taskPayload), AWSIotMqttQos.QOS1)
     }
 
     fun publishIntervals(eyeIntervalMin: Int, waterIntervalMin: Int, buzzerEnabled: Boolean) {
@@ -550,6 +580,7 @@ class MqttManager private constructor(context: Context) {
                 put("eyeIntervalMin", eyeIntervalMin)
                 put("waterIntervalMin", waterIntervalMin)
                 put("buzzerEnabled", buzzerEnabled)
+                put("rev", FirmwareContract.nextRev())
             }.toString()
             enqueueOrPublish(TOPIC_INTERVAL_SETTINGS, payload, AWSIotMqttQos.QOS1)
         } catch (e: Exception) {
@@ -688,4 +719,65 @@ class MqttManager private constructor(context: Context) {
         managerScope.cancel()
         INSTANCE = null
     }
+}
+
+/**
+ * Pure (Android/AWS-free) helpers for the ESP8266 v4.5 wire contract: monotonic `rev`,
+ * notification freshness/id/ageS and the listener heartbeat. Unit-tested in FirmwareContractSyncTest.
+ */
+object FirmwareContract {
+    const val MAX_NOTIF_AGE_S = 90L
+    const val LABEL_MAX = 15
+
+    private val lastRev = AtomicLong(0L)
+    private val eventSeq = AtomicLong(0L)
+
+    /** Wall-clock seconds, forced strictly increasing across all state publishes. */
+    fun nextRev(nowSec: Long = System.currentTimeMillis() / 1000L): Long =
+        lastRev.updateAndGet { prev -> if (nowSec > prev) nowSec else prev + 1L }
+
+    /** Adds "rev" to a tasks/timetable payload (clear payloads included). Returns input unchanged if not JSON. */
+    fun withRev(payload: String, rev: Long = nextRev()): String = try {
+        JSONObject(payload).apply { put("rev", rev) }.toString()
+    } catch (_: Exception) {
+        payload
+    }
+
+    fun ageSeconds(eventTimeMs: Long, nowMs: Long): Long =
+        ((nowMs - eventTimeMs).coerceAtLeast(0L)) / 1000L
+
+    /** Fresh iff ageS <= 90 (age measured in ms so a 90.9s event is never reported as fresh). */
+    fun isFresh(eventTimeMs: Long, nowMs: Long): Boolean =
+        (nowMs - eventTimeMs) <= MAX_NOTIF_AGE_S * 1000L
+
+    fun newEventId(nowSec: Long = System.currentTimeMillis() / 1000L): String =
+        nowSec.toString(36) + "-" + eventSeq.incrementAndGet().toString(36)
+
+    /** Returns null when the event is older than 90s at publish time (caller must drop it). */
+    fun buildNotificationPayload(
+        source: String,
+        sender: String,
+        msg: String,
+        eventTimeMs: Long,
+        nowMs: Long,
+        id: String = newEventId(nowMs / 1000L)
+    ): String? {
+        if (!isFresh(eventTimeMs, nowMs)) return null
+        return JSONObject().apply {
+            put("id", id)
+            put("source", source)
+            put("sender", sender)
+            put("msg", msg)
+            put("ts", eventTimeMs / 1000L)
+            put("ageS", ageSeconds(eventTimeMs, nowMs))
+        }.toString()
+    }
+
+    fun listenerHeartbeatPayload(): String = JSONObject().apply { put("listener", true) }.toString()
+}
+
+/** Trimmed, printable-ASCII, 1..15 char display label; falls back when empty. */
+fun copyAsciiLabel(raw: String?, fallback: String): String {
+    val cleaned = (raw ?: "").filter { it.code in 32..126 }.trim().take(FirmwareContract.LABEL_MAX).trim()
+    return cleaned.ifEmpty { fallback.take(FirmwareContract.LABEL_MAX) }
 }

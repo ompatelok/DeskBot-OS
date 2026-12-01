@@ -190,8 +190,8 @@ fun buildTasksMqttPayload(tasks: List<DeskTask>, clear: Boolean = false): String
     val array = JSONArray()
     tasks.take(6).forEach { t ->
         val obj = JSONObject().apply {
-            put("title", AsciiSanitizer.sanitizeTaskTitle(t.title))
-            put("category", AsciiSanitizer.sanitizeTaskCategory(t.category))
+            put("title", copyAsciiLabel(AsciiSanitizer.sanitizeTaskTitle(t.title), "Task"))
+            put("category", copyAsciiLabel(AsciiSanitizer.sanitizeTaskCategory(t.category), "FOCUS"))
             put("done", t.isCompleted)
         }
         array.put(obj)

@@ -798,6 +798,7 @@ void handleNotification(JsonDocument& doc, unsigned long now) {
   const char* src = doc["source"] | "WhatsApp";
   const char* sender = doc["sender"] | "DeskBot";
   const char* msg = doc["msg"] | "";
+  if (!msg[0]) return;
   pushNotif(src, sender, msg, now);
 }
 

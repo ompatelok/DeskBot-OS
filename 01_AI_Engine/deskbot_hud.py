@@ -34,10 +34,16 @@ CERTS_DIR = os.path.join(BASE_DIR, "certs")
 MODELS_DIR = os.path.join(BASE_DIR, "models")
 CONFIG_FILE = os.path.join(BASE_DIR, "deskbot_config.json")
 DB_PATH = os.path.join(BASE_DIR, "deskbot_local.db")
-WINDOW_TITLE = "DeskBot Cyber-HUD v3.5"
+WINDOW_TITLE = "DeskBot HUD v3.8"
+
+CAM_W, CAM_H, SB_W = 640, 540, 220
+CANVAS_W = CAM_W + SB_W
+SX1, SX2 = CAM_W + 12, CANVAS_W - 12
+HIT_SLOP = 3
+MAX_DISPLAY_FPS = 120.0
 
 DEFAULT_CONFIG = {
-    "version": "3.5.0-CleanHUD",
+    "version": "3.8.0-CompactHUD",
     "device_id": "DeskBot_Unit_01",
     "ai_delays": {
         "slouch_delay": 5,
@@ -134,23 +140,25 @@ if "YOUR_NEW" in str(app_config["aws"].get("endpoint", "")):
 
 
 # ==========================================
-# --- 1. SETTINGS, STATE & PROFILES ---
+# --- 1. SETTINGS & STATE ---
 # ==========================================
 state = {
     "current_user": "Om Kasvala",
-    "profiles": ["Om Kasvala", "Guest"],
     "slouch_delay": app_config["ai_delays"]["slouch_delay"],
     "drowsy_delay": app_config["ai_delays"]["drowsy_delay"],
     "phone_delay": app_config["ai_delays"]["phone_delay"],
+    "paused": False,
     "running": True,
 }
 
-# Preserved button coordinates
-BTN_USER = (600, 30, 780, 70)
-BTN_SETTING = (600, 90, 780, 130)
-BTN_SYNC = (600, 150, 780, 190)
-BTN_REPORT = (600, 210, 780, 250)
-BTN_EXIT = (600, 530, 780, 570)
+# Compact sidebar button layout (x: SX1..SX2 = 652..848)
+SIDEBAR_BUTTONS = {
+    "PAUSE": (SX1, 356, SX2, 396),
+    "SYNC": (SX1, 404, SX1 + 94, 442),
+    "REPORT": (SX1 + 102, 404, SX2, 442),
+    "SETTING": (SX1, 450, SX1 + 94, 488),
+    "EXIT": (SX1 + 102, 450, SX2, 488),
+}
 
 
 # ==========================================
@@ -177,7 +185,7 @@ def init_db():
 db_conn = init_db()
 db_lock = threading.Lock()
 acked_row_ids_queue = queue.Queue()
-sync_in_flight = False
+in_flight_batch_count = 0
 
 
 def record_session_log(user_name, ai_state):
@@ -191,8 +199,7 @@ def record_session_log(user_name, ai_state):
 
 
 def flush_acked_rows_on_main_thread():
-    """Marks rows synced only after actual MQTT publish/ACK confirmation arrives from worker."""
-    global sync_in_flight
+    """Marks rows synced only after actual MQTT PUBACK arrives from broker."""
     ids_to_mark = []
     while True:
         try:
@@ -207,7 +214,6 @@ def flush_acked_rows_on_main_thread():
             cur = db_conn.cursor()
             cur.executemany("UPDATE session_logs SET synced_to_cloud = 1 WHERE id = ?", ids_to_mark)
             db_conn.commit()
-        sync_in_flight = False
 
 
 # ==========================================
@@ -289,7 +295,7 @@ def generate_report(user_name, time_range):
         "Slouching": "#FBBF24",
         "Phone Distraction": "#F87171",
         "Drowsy / Sleeping": "#818CF8",
-        "Not At Desk": "#7D8B9C",
+        "Not At Desk": "#8B98A8",
     }
 
     for st, dur in sorted(state_durations.items(), key=lambda item: item[1], reverse=True):
@@ -303,15 +309,15 @@ def generate_report(user_name, time_range):
     efficiency_score = int((state_durations["Good Posture"] / total_tracked_time) * 100)
 
     plt.style.use("dark_background")
-    fig = plt.figure(figsize=(12, 6))
-    fig.patch.set_facecolor("#0B0F14")
+    fig = plt.figure(figsize=(11, 5.5))
+    fig.patch.set_facecolor("#0F1318")
     fig.canvas.manager.set_window_title("DeskBot OS - Executive Analytics")
 
     gs = GridSpec(1, 2, width_ratios=[1.2, 1])
     ax1 = fig.add_subplot(gs[0])
     ax2 = fig.add_subplot(gs[1])
-    ax1.set_facecolor("#121820")
-    ax2.set_facecolor("#121820")
+    ax1.set_facecolor("#171C23")
+    ax2.set_facecolor("#171C23")
 
     wedges, _, autotexts = ax1.pie(
         sizes,
@@ -320,7 +326,7 @@ def generate_report(user_name, time_range):
         startangle=140,
         pctdistance=0.82,
         explode=[0.02] * len(sizes),
-        wedgeprops=dict(width=0.4, edgecolor="#0B0F14", linewidth=2),
+        wedgeprops=dict(width=0.4, edgecolor="#0F1318", linewidth=2),
     )
     plt.setp(autotexts, size=10, weight="bold", color="white")
     ax1.legend(
@@ -337,11 +343,11 @@ def generate_report(user_name, time_range):
     ax1.set_title(f"{title_text} Overview", fontsize=13, fontweight="bold", color="white", fontfamily="monospace")
 
     y_pos = np.arange(len(bar_labels))
-    bars = ax2.barh(y_pos, bar_sizes, color=colors, edgecolor="#263140", height=0.55)
+    bars = ax2.barh(y_pos, bar_sizes, color=colors, edgecolor="#2B3440", height=0.55)
     ax2.set_yticks(y_pos)
     ax2.set_yticklabels(bar_labels, fontsize=10, fontfamily="monospace")
     ax2.invert_yaxis()
-    ax2.set_xlabel("Total Minutes", fontsize=10, color="#7D8B9C", fontfamily="monospace")
+    ax2.set_xlabel("Total Minutes", fontsize=10, color="#8B98A8", fontfamily="monospace")
     ax2.set_title("Absolute Time Distribution", fontsize=13, fontweight="bold", color="white", fontfamily="monospace")
 
     max_bar = max(bar_sizes) if bar_sizes else 1.0
@@ -360,14 +366,14 @@ def generate_report(user_name, time_range):
 
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
-    ax2.spines["left"].set_color("#263140")
-    ax2.spines["bottom"].set_color("#263140")
-    ax2.xaxis.grid(True, linestyle="--", alpha=0.2, color="#7D8B9C")
+    ax2.spines["left"].set_color("#2B3440")
+    ax2.spines["bottom"].set_color("#2B3440")
+    ax2.xaxis.grid(True, linestyle="--", alpha=0.2, color="#8B98A8")
 
     current_time_str = datetime.now().strftime("%B %d, %Y | %I:%M %p")
     fig.suptitle(
         f"DeskBot Advanced Analytics // {user_name.upper()}",
-        fontsize=16,
+        fontsize=15,
         fontweight="bold",
         y=0.98,
         color="#38BDF8",
@@ -379,7 +385,7 @@ def generate_report(user_name, time_range):
         f"Total Tracked Time: {format_time(total_tracked_time)}  |  Report Generated Locally: {current_time_str}",
         ha="center",
         fontsize=9,
-        color="#7D8B9C",
+        color="#8B98A8",
         fontfamily="monospace",
     )
 
@@ -427,6 +433,7 @@ def broadcast_lan_udp(payload_dict):
 
 aws_connected = False
 mqtt_configured = False
+initial_connect_done = False
 publish_attempts = 0
 publish_accepted = 0
 publish_acked = 0
@@ -438,6 +445,13 @@ live_tx_queue = queue.Queue(maxsize=8)
 batch_tx_queue = queue.Queue()
 pending_batch_lock = threading.Lock()
 pending_batch_ack = {}
+early_acked_mids = set()
+
+
+def _refresh_pending_count_locked():
+    global historical_batches_pending, in_flight_batch_count
+    in_flight_batch_count = len(pending_batch_ack)
+    historical_batches_pending = max(0, batch_tx_queue.qsize() + in_flight_batch_count)
 
 
 def on_aws_offline():
@@ -454,14 +468,23 @@ def on_aws_online():
     aws_connected = True
 
 
-def _on_puback(mid):
+def _on_puback(mid, *args):
     """Called when QoS 1 historical batch receives PUBACK from broker."""
-    global publish_acked, historical_batches_pending
+    global publish_acked
+    try:
+        mid_int = int(mid)
+    except (TypeError, ValueError):
+        return
+
     row_ids = None
     with pending_batch_lock:
-        row_ids = pending_batch_ack.pop(mid, None)
-    publish_acked += 1
-    historical_batches_pending = max(0, batch_tx_queue.qsize() + len(pending_batch_ack))
+        row_ids = pending_batch_ack.pop(mid_int, None)
+        if row_ids is None:
+            early_acked_mids.add(mid_int)
+        else:
+            publish_acked += 1
+        _refresh_pending_count_locked()
+
     if row_ids:
         acked_row_ids_queue.put(row_ids)
 
@@ -492,14 +515,14 @@ def _resolve_cert_pair(certs_dir):
     cert_map = {os.path.basename(p).split("-certificate.pem.crt")[0]: p for p in cert_files}
     key_map = {os.path.basename(p).split("-private.pem.key")[0]: p for p in key_files}
     common_prefixes = sorted(set(cert_map.keys()) & set(key_map.keys()))
-    if common_prefixes:
-        prefix = common_prefixes[-1]
-        return root_ca, cert_map[prefix], key_map[prefix]
-    return root_ca, cert_files[0], key_files[0]
+    if not common_prefixes:
+        return None, None, None
+    prefix = common_prefixes[-1]
+    return root_ca, cert_map[prefix], key_map[prefix]
 
 
 def _try_connect_aws():
-    global aws_connected, mqtt_configured
+    global aws_connected, mqtt_configured, initial_connect_done
     if "YOUR_NEW" in str(AWS_ENDPOINT) or not AWS_ENDPOINT:
         return False
     root_ca, cert_path, key_path = _resolve_cert_pair(CERTS_DIR)
@@ -508,20 +531,22 @@ def _try_connect_aws():
     if not mqtt_configured:
         mqtt_client.configureCredentials(root_ca, key_path, cert_path)
         mqtt_configured = True
-    mqtt_client.connect()
-    aws_connected = True
-    print("[AWS] Connected to IoT Core.")
-    return True
+    ok = mqtt_client.connect()
+    aws_connected = bool(ok)
+    if aws_connected and not initial_connect_done:
+        initial_connect_done = True
+        print("[AWS] Connected to IoT Core.")
+    return aws_connected
 
 
 def aws_worker_loop():
-    """Background MQTT worker: retries missing certs/network without exiting, preserves batches."""
-    global aws_connected, publish_attempts, publish_accepted, publish_failed, historical_batches_pending
+    """Background MQTT worker: handles initial connect/missing certs, lets SDK auto-reconnect after initial connect."""
+    global aws_connected, publish_attempts, publish_accepted, publish_acked, publish_failed
     last_aws_error_time = 0.0
     last_cert_warn_time = 0.0
 
     while state["running"]:
-        if not aws_connected:
+        if not aws_connected and not initial_connect_done:
             try:
                 if not _try_connect_aws():
                     now_m = time.monotonic()
@@ -544,26 +569,44 @@ def aws_worker_loop():
                     time.sleep(0.1)
                 continue
 
+        if not aws_connected and initial_connect_done:
+            for _ in range(5):
+                if not state["running"]:
+                    return
+                time.sleep(0.1)
+            continue
+
         try:
             item = batch_tx_queue.get_nowait()
             topic, payload_str, row_ids = item
             publish_attempts += 1
             try:
-                pub_handle = mqtt_client.publishAsync(topic, payload_str, 1, ackCallback=_on_puback)
-                mid = getattr(pub_handle, "mid", None) if pub_handle is not None else None
-                publish_accepted += 1
-                if mid is not None:
+                pkt_id = mqtt_client.publishAsync(topic, payload_str, 1, ackCallback=_on_puback)
+                if pkt_id is False or pkt_id is None:
+                    publish_failed += 1
+                    batch_tx_queue.put(item)
                     with pending_batch_lock:
-                        pending_batch_ack[mid] = row_ids
+                        _refresh_pending_count_locked()
                 else:
-                    acked_row_ids_queue.put(row_ids)
-                    publish_acked += 1
-                historical_batches_pending = max(0, batch_tx_queue.qsize() + len(pending_batch_ack))
+                    publish_accepted += 1
+                    mid_int = int(pkt_id)
+                    early_hit = False
+                    with pending_batch_lock:
+                        if mid_int in early_acked_mids:
+                            early_acked_mids.discard(mid_int)
+                            early_hit = True
+                            publish_acked += 1
+                        else:
+                            pending_batch_ack[mid_int] = row_ids
+                        _refresh_pending_count_locked()
+                    if early_hit:
+                        acked_row_ids_queue.put(row_ids)
             except Exception as exc:
                 publish_failed += 1
                 aws_connected = False
                 batch_tx_queue.put(item)
-                historical_batches_pending = batch_tx_queue.qsize() + len(pending_batch_ack)
+                with pending_batch_lock:
+                    _refresh_pending_count_locked()
                 now_m = time.monotonic()
                 if now_m - last_aws_error_time > 5.0:
                     print(f"[AWS Warning] Batch publish deferred ({type(exc).__name__}).")
@@ -600,10 +643,6 @@ def aws_worker_loop():
                 last_aws_error_time = now_m
 
 
-aws_thread = threading.Thread(target=aws_worker_loop, daemon=True)
-aws_thread.start()
-
-
 def enqueue_live_publish(topic, payload_dict):
     """Non-blocking live QoS 0 enqueue; coalesces stale live items if full."""
     global live_updates_coalesced
@@ -625,7 +664,6 @@ def enqueue_live_publish(topic, payload_dict):
 
 def enqueue_batch_publish(topic, payload_dict, row_ids):
     """Enqueues a historical QoS 1 batch without dropping older batches."""
-    global historical_batches_pending
     if not aws_connected:
         return False
     payload_str = json.dumps(payload_dict, separators=(",", ":"))
@@ -634,103 +672,150 @@ def enqueue_batch_publish(topic, payload_dict, row_ids):
         return False
     batch_tx_queue.put((topic, payload_str, list(row_ids)))
     with pending_batch_lock:
-        historical_batches_pending = batch_tx_queue.qsize() + len(pending_batch_ack)
+        _refresh_pending_count_locked()
     return True
 
 
 # ==========================================
-# --- 5. UI MOUSE CALLBACK ---
+# --- 5. UI MOUSE & MODAL CALLBACKS ---
 # ==========================================
 last_click_time = 0.0
+ui_state = {
+    "hover": None,
+    "exit_armed_mono": -9.0,
+    "debug": False,
+    "toast_text": "",
+    "toast_until_mono": 0.0,
+    "toast_color": (56, 189, 248),
+}
+
+
+def _set_toast(text, color=(56, 189, 248), duration_sec=2.0):
+    ui_state["toast_text"] = text
+    ui_state["toast_color"] = color
+    ui_state["toast_until_mono"] = time.monotonic() + duration_sec
+
+
+def _hit_test(x, y):
+    for name, (x1, y1, x2, y2) in SIDEBAR_BUTTONS.items():
+        if (x1 - HIT_SLOP) <= x <= (x2 + HIT_SLOP) and (y1 - HIT_SLOP) <= y <= (y2 + HIT_SLOP):
+            return name
+    return None
+
+
+def _run_modal_with_pause(fn):
+    was_paused = state["paused"]
+    state["paused"] = True
+    try:
+        return fn()
+    finally:
+        state["paused"] = was_paused
 
 
 def mouse_click(event, x, y, flags, param):
-    global state, last_click_time, sync_in_flight
+    global last_click_time
 
-    if event == cv2.EVENT_LBUTTONDOWN:
-        current_m = time.monotonic()
-        if current_m - last_click_time < 0.5:
-            return
-        last_click_time = current_m
+    if event == cv2.EVENT_MOUSEMOVE:
+        ui_state["hover"] = _hit_test(x, y)
+        return
 
-        if BTN_USER[0] < x < BTN_USER[2] and BTN_USER[1] < y < BTN_USER[3]:
-            new_user = simpledialog.askstring("Add User", "Enter new user name:", parent=root)
-            if new_user and new_user.strip():
-                clean_name = new_user.strip()
-                if clean_name not in state["profiles"]:
-                    state["profiles"].append(clean_name)
-                state["current_user"] = clean_name
+    if event != cv2.EVENT_LBUTTONDOWN:
+        return
 
-        elif BTN_SETTING[0] < x < BTN_SETTING[2] and BTN_SETTING[1] < y < BTN_SETTING[3]:
+    current_m = time.monotonic()
+    if current_m - last_click_time < 0.35:
+        return
+    last_click_time = current_m
+
+    action = _hit_test(x, y)
+    if not action:
+        return
+
+    if action == "PAUSE":
+        state["paused"] = not state["paused"]
+        _set_toast("AI PAUSED" if state["paused"] else "AI RESUMED", (251, 191, 36), 1.5)
+
+    elif action == "SETTING":
+        def _ask_delays():
             sl = simpledialog.askinteger("Settings", "Slouch Delay (seconds, min 1):", initialvalue=state["slouch_delay"], minvalue=1, parent=root)
             dr = simpledialog.askinteger("Settings", "Drowsy Delay (seconds, min 1):", initialvalue=state["drowsy_delay"], minvalue=1, parent=root)
             ph = simpledialog.askinteger("Settings", "Phone Delay (seconds, min 1):", initialvalue=state["phone_delay"], minvalue=1, parent=root)
-            if sl is not None:
-                state["slouch_delay"] = max(1, sl)
-                app_config["ai_delays"]["slouch_delay"] = state["slouch_delay"]
-            if dr is not None:
-                state["drowsy_delay"] = max(1, dr)
-                app_config["ai_delays"]["drowsy_delay"] = state["drowsy_delay"]
-            if ph is not None:
-                state["phone_delay"] = max(1, ph)
-                app_config["ai_delays"]["phone_delay"] = state["phone_delay"]
-            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-                json.dump(app_config, f, indent=4)
+            return sl, dr, ph
 
-        elif BTN_SYNC[0] < x < BTN_SYNC[2] and BTN_SYNC[1] < y < BTN_SYNC[3]:
-            if not aws_connected:
-                messagebox.showwarning("AWS Offline", "AWS IoT Core is currently offline. Records safely stored locally.", parent=root)
-                return
+        sl, dr, ph = _run_modal_with_pause(_ask_delays)
+        if sl is not None:
+            state["slouch_delay"] = max(1, sl)
+            app_config["ai_delays"]["slouch_delay"] = state["slouch_delay"]
+        if dr is not None:
+            state["drowsy_delay"] = max(1, dr)
+            app_config["ai_delays"]["drowsy_delay"] = state["drowsy_delay"]
+        if ph is not None:
+            state["phone_delay"] = max(1, ph)
+            app_config["ai_delays"]["phone_delay"] = state["phone_delay"]
+        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(app_config, f, indent=4)
+        _set_toast("DELAYS UPDATED", (52, 211, 153), 1.6)
 
-            with db_lock:
-                cursor = db_conn.cursor()
-                cursor.execute("SELECT id, user, timestamp, ai_state FROM session_logs WHERE synced_to_cloud = 0 ORDER BY id ASC")
-                rows = cursor.fetchall()
+    elif action == "SYNC":
+        if not aws_connected:
+            _set_toast("OFFLINE — SAVED LOCALLY", (251, 191, 36), 2.2)
+            return
 
-            if rows:
-                batch_size = 50
-                batches_queued = 0
-                total_queued_rows = 0
+        if in_flight_batch_count > 0 or batch_tx_queue.qsize() > 0:
+            _set_toast("SYNC IN PROGRESS", (56, 189, 248), 2.0)
+            return
 
-                for i in range(0, len(rows), batch_size):
-                    chunk = rows[i : i + batch_size]
-                    batch_ids = [r[0] for r in chunk]
-                    batch_payload = {
-                        "device": app_config["device_id"],
-                        "batch_ts": int(time.time()),
-                        "records": [{"id": r[0], "user": r[1], "time": r[2], "state": r[3]} for r in chunk],
-                    }
-                    if enqueue_batch_publish(AWS_SYNC_TOPIC, batch_payload, batch_ids):
-                        batches_queued += 1
-                        total_queued_rows += len(batch_ids)
+        with db_lock:
+            cursor = db_conn.cursor()
+            cursor.execute("SELECT id, user, timestamp, ai_state FROM session_logs WHERE synced_to_cloud = 0 ORDER BY id ASC")
+            rows = cursor.fetchall()
 
-                if batches_queued > 0:
-                    sync_in_flight = True
-                    messagebox.showinfo(
-                        "AWS Batch Sync",
-                        f"Queued {total_queued_rows} records in {batches_queued} QoS-1 batch(es). Rows mark synced upon broker ACK.",
-                        parent=root,
-                    )
-            else:
-                messagebox.showinfo("AWS Sync", "All local data is already synced.", parent=root)
+        if rows:
+            batch_size = 50
+            batches_queued = 0
+            total_queued_rows = 0
 
-        elif BTN_REPORT[0] < x < BTN_REPORT[2] and BTN_REPORT[1] < y < BTN_REPORT[3]:
-            report_choice = simpledialog.askinteger(
+            for i in range(0, len(rows), batch_size):
+                chunk = rows[i : i + batch_size]
+                batch_ids = [r[0] for r in chunk]
+                batch_payload = {
+                    "device": app_config["device_id"],
+                    "batch_ts": int(time.time()),
+                    "records": [{"id": r[0], "user": r[1], "time": r[2], "state": r[3]} for r in chunk],
+                }
+                if enqueue_batch_publish(AWS_SYNC_TOPIC, batch_payload, batch_ids):
+                    batches_queued += 1
+                    total_queued_rows += len(batch_ids)
+
+            if batches_queued > 0:
+                _set_toast(f"QUEUED {total_queued_rows} LOGS ({batches_queued} BATCH)", (52, 211, 153), 2.2)
+        else:
+            _set_toast("ALL LOGS SYNCED", (52, 211, 153), 1.8)
+
+    elif action == "REPORT":
+        def _ask_report():
+            choice = simpledialog.askinteger(
                 "Analytics Engine",
                 "Select Report Type:\n\n1 = Daily (Today)\n2 = Weekly (Last 7 Days)\n3 = Monthly (Last 30 Days)",
                 parent=root,
                 minvalue=1,
                 maxvalue=3,
             )
-            if report_choice == 1:
+            if choice == 1:
                 generate_report(state["current_user"], "Daily")
-            elif report_choice == 2:
+            elif choice == 2:
                 generate_report(state["current_user"], "Weekly")
-            elif report_choice == 3:
+            elif choice == 3:
                 generate_report(state["current_user"], "Monthly")
 
-        elif BTN_EXIT[0] < x < BTN_EXIT[2] and BTN_EXIT[1] < y < BTN_EXIT[3]:
+        _run_modal_with_pause(_ask_report)
+
+    elif action == "EXIT":
+        if (current_m - ui_state["exit_armed_mono"]) < 3.0:
             state["running"] = False
+        else:
+            ui_state["exit_armed_mono"] = current_m
+            _set_toast("CLICK EXIT AGAIN TO QUIT", (248, 113, 113), 2.5)
 
 
 # ==========================================
@@ -779,6 +864,24 @@ def validate_rf_bundle(model_data):
     return rf_model, scaler
 
 
+def fit_aspect_preserving(frame, target_w=CAM_W, target_h=CAM_H, bg_bgr=(15, 19, 24)):
+    """Fits camera frame into target_w x target_h without stretching; returns (img, x_off, y_off, fit_w, fit_h)."""
+    src_h, src_w = frame.shape[:2]
+    if src_w == target_w and src_h == target_h:
+        return frame, 0, 0, target_w, target_h
+    scale = min(target_w / max(1, src_w), target_h / max(1, src_h))
+    fit_w = max(1, int(round(src_w * scale)))
+    fit_h = max(1, int(round(src_h * scale)))
+    interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
+    resized = cv2.resize(frame, (fit_w, fit_h), interpolation=interp)
+    out = np.empty((target_h, target_w, 3), dtype=np.uint8)
+    out[:] = bg_bgr
+    x_off = (target_w - fit_w) // 2
+    y_off = (target_h - fit_h) // 2
+    out[y_off : y_off + fit_h, x_off : x_off + fit_w] = resized
+    return out, x_off, y_off, fit_w, fit_h
+
+
 def calculate_geometric_features(lm_list):
     nose = np.array([lm_list[0].x, lm_list[0].y])
     shoulder_l = np.array([lm_list[11].x, lm_list[11].y])
@@ -825,119 +928,231 @@ def calculate_ear(face_landmarks_list, w, h):
 
 
 # ==========================================
-# --- 7. OPEN-CANVAS HUD RENDERER (v3.5) ---
+# --- 7. COMPACT v3.8 HUD RENDERER ---
 # ==========================================
 HUD_FONT = cv2.FONT_HERSHEY_SIMPLEX
 HUD_AA = cv2.LINE_AA
-COL_CYAN = (255, 240, 0)
-COL_GREEN = (53, 230, 163)
-COL_AMBER = (36, 191, 251)
-COL_CORAL = (113, 113, 248)
-COL_LIGHT = (230, 237, 243)
-COL_MUTED = (165, 175, 185)
-COL_DARK = (14, 14, 16)
-COL_SIDEBAR_BG = (16, 12, 10)
-COL_SIDEBAR_LINE = (58, 42, 34)
 
 
-class DeskBotOpenHudRenderer:
-    """Clean, uncluttered HUD inspired by v3.0's open camera view with crisp telemetry & buttons."""
+def _hex_to_bgr(hex_str):
+    h = hex_str.lstrip("#")
+    return tuple(int(h[i : i + 2], 16) for i in (4, 2, 0))
+
+
+TOKENS = {
+    "bg": _hex_to_bgr("0F1318"),
+    "card": _hex_to_bgr("171C23"),
+    "hi": _hex_to_bgr("222A35"),
+    "line": _hex_to_bgr("2B3440"),
+    "text": _hex_to_bgr("E8EDF3"),
+    "mute": _hex_to_bgr("8B98A8"),
+    "acc": _hex_to_bgr("38BDF8"),
+    "ok": _hex_to_bgr("34D399"),
+    "warn": _hex_to_bgr("FBBF24"),
+    "bad": _hex_to_bgr("F87171"),
+    "off": _hex_to_bgr("3B4552"),
+}
+
+STATE_COLORS = {
+    "Good Posture": TOKENS["ok"],
+    "Slouching": TOKENS["warn"],
+    "Phone Distraction": TOKENS["bad"],
+    "Drowsy / Sleeping": TOKENS["bad"],
+    "Not At Desk": TOKENS["mute"],
+    "Paused": TOKENS["mute"],
+}
+
+POSE_EDGES = ((11, 12), (11, 13), (13, 15), (12, 14), (14, 16), (0, 11), (0, 12))
+
+
+def _mix_bgr(c1, c2, alpha):
+    return tuple(int(c1[i] * alpha + c2[i] * (1.0 - alpha)) for i in range(3))
+
+
+def _draw_round_rect(img, x1, y1, x2, y2, radius, color, thickness=-1):
+    x1, y1, x2, y2 = int(x1), int(y1), int(x2), int(y2)
+    r = max(1, min(int(radius), max(1, (x2 - x1) // 2), max(1, (y2 - y1) // 2)))
+    if x2 <= x1 + 2 or y2 <= y1 + 2:
+        return
+    if thickness < 0:
+        cv2.rectangle(img, (x1 + r, y1), (x2 - r, y2), color, -1)
+        cv2.rectangle(img, (x1, y1 + r), (x2, y2 - r), color, -1)
+        for cx, cy in ((x1 + r, y1 + r), (x2 - r, y1 + r), (x1 + r, y2 - r), (x2 - r, y2 - r)):
+            cv2.circle(img, (cx, cy), r, color, -1, HUD_AA)
+    else:
+        cv2.line(img, (x1 + r, y1), (x2 - r, y1), color, thickness, HUD_AA)
+        cv2.line(img, (x1 + r, y2), (x2 - r, y2), color, thickness, HUD_AA)
+        cv2.line(img, (x1, y1 + r), (x1, y2 - r), color, thickness, HUD_AA)
+        cv2.line(img, (x2, y1 + r), (x2, y2 - r), color, thickness, HUD_AA)
+        for cx, cy, ang in ((x1 + r, y1 + r, 180), (x2 - r, y1 + r, 270), (x2 - r, y2 - r, 0), (x1 + r, y2 - r, 90)):
+            cv2.ellipse(img, (cx, cy), (r, r), ang, 0, 90, color, thickness, HUD_AA)
+
+
+def _put_label(img, text, x, y, scale=0.42, color=None, thick=1, right=False):
+    if color is None:
+        color = TOKENS["text"]
+    px, py = int(x), int(y)
+    if right:
+        tw = cv2.getTextSize(text, HUD_FONT, scale, thick)[0][0]
+        px -= tw
+    cv2.putText(img, text, (px, py), HUD_FONT, scale, color, thick, HUD_AA)
+
+
+def _draw_pill_chip(img, x, y, text, accent_color, scale=0.48):
+    tw = cv2.getTextSize(text, HUD_FONT, scale, 1)[0][0]
+    w = tw + 38
+    h = 28
+    x = max(8, min(CAM_W - w - 8, int(x)))
+    y = max(8, min(CAM_H - h - 8, int(y)))
+    _draw_round_rect(img, x, y, x + w - 1, y + h - 1, 14, TOKENS["bg"], -1)
+    _draw_round_rect(img, x, y, x + w - 1, y + h - 1, 14, accent_color, 1)
+    cv2.circle(img, (x + 14, y + 14), 4, accent_color, -1, HUD_AA)
+    _put_label(img, text, x + 24, y + 19, scale=scale, color=TOKENS["text"], thick=1)
+
+
+class DeskBotHudRendererV38:
+    """Compact 860x540 companion HUD designed to sit cleanly alongside daily desktop tasks."""
 
     def __init__(self):
         self.start_monotonic = time.monotonic()
+        self.sidebar_base = np.empty((CAM_H, SB_W, 3), dtype=np.uint8)
+        self.sidebar_base[:] = TOKENS["bg"]
+        cv2.line(self.sidebar_base, (0, 0), (0, CAM_H), TOKENS["line"], 1)
+        _put_label(self.sidebar_base, "DESK", 14, 26, scale=0.52, color=TOKENS["text"], thick=2)
+        _put_label(self.sidebar_base, "BOT", 66, 26, scale=0.52, color=TOKENS["acc"], thick=2)
 
-    def _draw_text(self, img, text, pos, scale, color, thick=1, right=False):
-        x, y = int(pos[0]), int(pos[1])
-        if right:
-            tw = cv2.getTextSize(text, HUD_FONT, scale, thick)[0][0]
-            x -= tw
-        cv2.putText(img, text, (x + 1, y + 1), HUD_FONT, scale, COL_DARK, thick, HUD_AA)
-        cv2.putText(img, text, (x, y), HUD_FONT, scale, color, thick, HUD_AA)
+    def _draw_skeleton(self, canvas, smoothed_landmarks, line_color):
+        for p1, p2 in POSE_EDGES:
+            if p1 in smoothed_landmarks and p2 in smoothed_landmarks:
+                pt1 = (int(smoothed_landmarks[p1][0]), int(smoothed_landmarks[p1][1]))
+                pt2 = (int(smoothed_landmarks[p2][0]), int(smoothed_landmarks[p2][1]))
+                cv2.line(canvas, pt1, pt2, line_color, 2, HUD_AA)
+        for pt in smoothed_landmarks.values():
+            px, py = int(pt[0]), int(pt[1])
+            cv2.circle(canvas, (px, py), 4, line_color, 1, HUD_AA)
+            cv2.circle(canvas, (px, py), 2, TOKENS["text"], -1, HUD_AA)
 
-    def _draw_bar(self, img, y, label, current, maximum, color):
-        self._draw_text(img, label, (15, y), 0.40, COL_LIGHT, 1)
+    def _draw_phone_bbox(self, canvas, bbox_xywh, conf=None):
+        x, y, w, h = [int(v) for v in bbox_xywh]
+        arm = max(6, min(16, w // 3, h // 3))
+        bad = TOKENS["bad"]
+        for cx, cy, dx, dy in ((x, y, 1, 1), (x + w, y, -1, 1), (x, y + h, 1, -1), (x + w, y + h, -1, -1)):
+            cv2.line(canvas, (cx, cy), (cx + dx * arm, cy), bad, 2, HUD_AA)
+            cv2.line(canvas, (cx, cy), (cx, cy + dy * arm), bad, 2, HUD_AA)
+        chip_label = f"PHONE {conf:.0%}" if conf is not None else "PHONE"
+        _draw_pill_chip(canvas, x, y - 34, chip_label, bad, scale=0.42)
+
+    def _draw_card(self, canvas, y1, y2, title):
+        _draw_round_rect(canvas, SX1, y1, SX2, y2, 10, TOKENS["card"], -1)
+        _draw_round_rect(canvas, SX1, y1, SX2, y2, 10, TOKENS["line"], 1)
+        _put_label(canvas, title, SX1 + 10, y1 + 16, scale=0.36, color=TOKENS["mute"], thick=1)
+
+    def _draw_meter(self, canvas, y, label, current, maximum):
+        x1, x2 = SX1 + 10, SX2 - 10
         denom = max(1.0, float(maximum))
         ratio = min(max(float(current) / denom, 0.0), 1.0)
-        fill = int(ratio * 180)
-        cv2.rectangle(img, (15, y + 7), (195, y + 13), (24, 18, 16), -1)
-        cv2.rectangle(img, (15, y + 7), (195, y + 13), COL_SIDEBAR_LINE, 1)
-        if fill > 0:
-            cv2.rectangle(img, (15, y + 7), (15 + fill, y + 13), color, -1)
+        meter_col = TOKENS["ok"] if ratio < 0.50 else (TOKENS["warn"] if ratio < 0.85 else TOKENS["bad"])
+        _put_label(canvas, label, x1, y, scale=0.38, color=TOKENS["mute"], thick=1)
+        _put_label(canvas, f"{current:.1f}/{int(denom)}s", x2, y, scale=0.38, color=TOKENS["text"], thick=1, right=True)
+        _draw_round_rect(canvas, x1, y + 5, x2, y + 10, 2, TOKENS["hi"], -1)
+        if ratio > 0.02:
+            fill_x2 = x1 + max(5, int((x2 - x1) * ratio))
+            _draw_round_rect(canvas, x1, y + 5, fill_x2, y + 10, 2, meter_col, -1)
 
-    def _draw_btn(self, img, rect, label, border_color=COL_CYAN, text_color=COL_CYAN, fill_color=(28, 20, 18)):
-        x1, y1, x2, y2 = rect
-        cv2.rectangle(img, (x1, y1), (x2, y2), fill_color, -1)
-        cv2.rectangle(img, (x1, y1), (x2, y2), border_color, 1, HUD_AA)
-        (tw, th), _ = cv2.getTextSize(label, HUD_FONT, 0.50, 1)
+    def _draw_button(self, canvas, name, label, btn_state="normal", badge_count=None, scale=0.42):
+        if btn_state == "normal" and ui_state["hover"] == name:
+            btn_state = "hover"
+        styles = {
+            "normal": (TOKENS["hi"], TOKENS["line"], TOKENS["text"]),
+            "hover": (_mix_bgr(TOKENS["acc"], TOKENS["hi"], 0.15), TOKENS["acc"], TOKENS["text"]),
+            "active": (_mix_bgr(TOKENS["acc"], TOKENS["card"], 0.25), TOKENS["acc"], TOKENS["acc"]),
+            "alert": (_mix_bgr(TOKENS["bad"], TOKENS["card"], 0.25), TOKENS["bad"], TOKENS["bad"]),
+            "disabled": (TOKENS["card"], TOKENS["off"], TOKENS["off"]),
+        }
+        fill, border, tcol = styles.get(btn_state, styles["normal"])
+        x1, y1, x2, y2 = SIDEBAR_BUTTONS[name]
+        _draw_round_rect(canvas, x1, y1, x2, y2, 10, fill, -1)
+        _draw_round_rect(canvas, x1, y1, x2, y2, 10, border, 1)
+        (tw, th), _ = cv2.getTextSize(label, HUD_FONT, scale, 1)
         tx = x1 + ((x2 - x1 - tw) // 2)
         ty = y1 + ((y2 - y1 + th) // 2)
-        self._draw_text(img, label, (tx, ty), 0.50, text_color, 1)
+        _put_label(canvas, label, tx, ty, scale=scale, color=tcol, thick=1)
+        if badge_count:
+            cv2.circle(canvas, (x2 - 10, y1 + 10), 8, TOKENS["acc"], -1, HUD_AA)
+            _put_label(canvas, str(badge_count), x2 - 13, y1 + 13, scale=0.35, color=TOKENS["bg"], thick=1)
 
-    def _draw_skeleton(self, img, smoothed_landmarks):
-        connections = [(11, 12), (11, 13), (13, 15), (12, 14), (14, 16), (0, 11), (0, 12)]
-        for p1, p2 in connections:
-            if p1 in smoothed_landmarks and p2 in smoothed_landmarks:
-                x1, y1 = int(smoothed_landmarks[p1][0]), int(smoothed_landmarks[p1][1])
-                x2, y2 = int(smoothed_landmarks[p2][0]), int(smoothed_landmarks[p2][1])
-                cv2.line(img, (x1, y1), (x2, y2), COL_CYAN, 2, HUD_AA)
-        for pt in smoothed_landmarks.values():
-            cv2.circle(img, (int(pt[0]), int(pt[1])), 4, COL_GREEN, -1, HUD_AA)
+    def render(self, canvas, ctx):
+        st = ctx["final_state"]
+        st_col = STATE_COLORS.get(st, TOKENS["mute"])
+        aws = ctx["aws_connected"]
 
-    def _draw_bbox(self, img, bbox_xywh):
-        sx, sy, sw, sh = [int(v) for v in bbox_xywh]
-        cv2.rectangle(img, (sx, sy), (sx + sw, sy + sh), COL_CORAL, 2, HUD_AA)
-        self._draw_text(img, "DISTRACTION DETECTED", (sx, max(16, sy - 8)), 0.45, COL_CORAL, 1)
+        cv2.rectangle(canvas, (0, 0), (CAM_W - 1, 3), st_col, -1)
+        _draw_pill_chip(canvas, 14, 14, st.upper(), st_col, scale=0.46)
 
-    def render(self, frame, ctx):
         if smoothed_landmarks := ctx.get("smoothed_landmarks"):
-            self._draw_skeleton(frame, smoothed_landmarks)
+            self._draw_skeleton(canvas, smoothed_landmarks, st_col if st != "Good Posture" else TOKENS["acc"])
         if smoothed_bbox := ctx.get("smoothed_bbox"):
-            self._draw_bbox(frame, smoothed_bbox)
+            self._draw_phone_bbox(canvas, smoothed_bbox, ctx.get("bbox_conf"))
 
-        # Clean right sidebar (x=580..800) with zero text/button overlap
-        cv2.rectangle(frame, (580, 0), (800, 600), COL_SIDEBAR_BG, -1)
-        cv2.line(frame, (580, 0), (580, 600), COL_SIDEBAR_LINE, 1)
+        now_m = time.monotonic()
+        if ui_state["toast_text"] and now_m < ui_state["toast_until_mono"]:
+            toast_w = cv2.getTextSize(ui_state["toast_text"], HUD_FONT, 0.44, 1)[0][0] + 38
+            _draw_pill_chip(canvas, (CAM_W - toast_w) // 2, CAM_H - 42, ui_state["toast_text"], ui_state["toast_color"], scale=0.44)
 
-        sync_border = COL_CYAN if ctx["aws_connected"] else COL_MUTED
-        sync_text = COL_GREEN if ctx["aws_connected"] else COL_MUTED
-        self._draw_btn(frame, BTN_USER, "USER PROFILE", COL_CYAN, COL_CYAN)
-        self._draw_btn(frame, BTN_SETTING, "AI DELAYS", COL_CYAN, COL_CYAN)
-        self._draw_btn(frame, BTN_SYNC, "SYNC CLOUD", sync_border, sync_text)
-        self._draw_btn(frame, BTN_REPORT, "ANALYTICS", COL_CYAN, COL_CYAN)
+        if ui_state["debug"]:
+            _put_label(
+                canvas,
+                f"DBG P/A/Q: {ctx['pub_accepted']}/{ctx['pub_acked']}/{ctx['batches_pending']} | COAL: {ctx['coalesced']}",
+                14,
+                CAM_H - 12,
+                scale=0.38,
+                color=TOKENS["text"],
+                thick=1,
+            )
 
-        uptime_min = int((time.monotonic() - self.start_monotonic) // 60)
-        self._draw_text(frame, f"FPS {ctx['fps']:.0f} | UP {uptime_min}m", (600, 514), 0.42, COL_MUTED, 1)
-        self._draw_btn(frame, BTN_EXIT, "TERMINATE", COL_CORAL, COL_CORAL, fill_color=(36, 18, 20))
+        # Right sidebar (x=640..860)
+        canvas[:, CAM_W:CANVAS_W] = self.sidebar_base
+        cv2.circle(canvas, (SX2 - 4, 21), 4, TOKENS["ok"] if aws else TOKENS["warn"], -1, HUD_AA)
+        _put_label(canvas, "AWS" if aws else "LAN", SX2 - 13, 25, scale=0.36, color=TOKENS["mute"], thick=1, right=True)
 
-        # Open top-left status & penalty bars (no heavy boxes blocking the camera view)
-        self._draw_text(frame, f"OPERATOR // {ctx['operator'].upper()}", (15, 28), 0.50, COL_CYAN, 1)
-        state_color = (
-            COL_GREEN
-            if ctx["final_state"] == "Good Posture"
-            else (COL_AMBER if ctx["final_state"] == "Slouching" else COL_CORAL)
+        focus_val = int(ctx["focus"])
+        focus_col = TOKENS["ok"] if focus_val >= 70 else (TOKENS["warn"] if focus_val >= 40 else TOKENS["bad"])
+        self._draw_card(canvas, 44, 128, "FOCUS")
+        _put_label(canvas, str(focus_val), SX1 + 12, 92, scale=1.55, color=focus_col, thick=2)
+        _put_label(canvas, "/100", SX2 - 10, 92, scale=0.40, color=TOKENS["mute"], thick=1, right=True)
+        _put_label(canvas, st, SX1 + 12, 116, scale=0.44, color=st_col, thick=1)
+
+        self._draw_card(canvas, 136, 232, "PENALTY TIMERS")
+        self._draw_meter(canvas, 168, "SLOUCH", ctx["slouch_acc"], ctx["slouch_delay"])
+        self._draw_meter(canvas, 192, "DROWSY", ctx["drowsy_acc"], ctx["drowsy_delay"])
+        self._draw_meter(canvas, 216, "PHONE", ctx["phone_acc"], ctx["phone_delay"])
+
+        self._draw_card(canvas, 240, 344, "SYSTEM")
+        uptime_min = int((now_m - self.start_monotonic) // 60)
+        fps_capped = min(MAX_DISPLAY_FPS, float(ctx["fps"]))
+        sys_rows = (
+            ("OP", ctx["operator"][:12], TOKENS["text"]),
+            ("SPINE", f"{ctx['slouch_ratio']:.2f}", TOKENS["ok"] if ctx["slouch_ratio"] > 0.70 else TOKENS["bad"]),
+            ("UPLINK", "AWS+LAN" if aws else "LAN ONLY", TOKENS["ok"] if aws else TOKENS["warn"]),
+            ("FPS/UP", f"{fps_capped:.0f} / {uptime_min}m", TOKENS["text"]),
         )
-        self._draw_text(frame, f"STATUS > {ctx['final_state'].upper()}", (15, 58), 0.64, state_color, 2)
+        for idx, (k, v, vc) in enumerate(sys_rows):
+            ry = 272 + idx * 18
+            _put_label(canvas, k, SX1 + 10, ry, scale=0.37, color=TOKENS["mute"], thick=1)
+            _put_label(canvas, v, SX2 - 10, ry, scale=0.40, color=vc, thick=1, right=True)
 
-        self._draw_bar(frame, 96, f"SLOUCH PENALTY // {ctx['slouch_delay']}s", ctx["slouch_acc"], ctx["slouch_delay"], COL_AMBER)
-        self._draw_bar(frame, 130, f"DROWSY PENALTY // {ctx['drowsy_delay']}s", ctx["drowsy_acc"], ctx["drowsy_delay"], COL_AMBER)
-        self._draw_bar(frame, 164, f"PHONE PENALTY // {ctx['phone_delay']}s", ctx["phone_acc"], ctx["phone_delay"], COL_CORAL)
+        paused = ctx["paused"]
+        self._draw_button(canvas, "PAUSE", "RESUME AI" if paused else "PAUSE AI", "active" if paused else "normal", scale=0.44)
+        syncing = ctx["in_flight_batches"] > 0
+        sync_st = "active" if syncing else ("normal" if aws else "disabled")
+        self._draw_button(canvas, "SYNC", "SYNCING" if syncing else "SYNC", sync_st, badge_count=ctx["batches_pending"] or None, scale=0.39)
+        self._draw_button(canvas, "REPORT", "STATS", "normal", scale=0.39)
+        self._draw_button(canvas, "SETTING", "DELAYS", "normal", scale=0.39)
 
-        # Compact bottom-left telemetry lines
-        base_y = 524
-        self._draw_text(frame, "SYSTEM TELEMETRY", (15, base_y), 0.44, COL_CYAN, 1)
-        ratio_col = COL_GREEN if ctx["slouch_ratio"] > 0.70 else COL_CORAL
-        self._draw_text(frame, f"Spine Ratio: {ctx['slouch_ratio']:.2f}", (15, base_y + 18), 0.43, ratio_col, 1)
-        uplink_txt = "AWS IoT + LAN UDP" if ctx["aws_connected"] else "LAN UDP ONLY (OFFLINE)"
-        uplink_col = COL_GREEN if ctx["aws_connected"] else COL_CORAL
-        self._draw_text(frame, f"Uplink: {uplink_txt}", (15, base_y + 36), 0.43, uplink_col, 1)
-        self._draw_text(
-            frame,
-            f"Pub/Ack/Pend: {ctx['pub_accepted']}/{ctx['pub_acked']}/{ctx['batches_pending']} | Coal: {ctx['coalesced']}",
-            (15, base_y + 54),
-            0.40,
-            COL_LIGHT,
-            1,
-        )
+        armed = (now_m - ui_state["exit_armed_mono"]) < 3.0
+        self._draw_button(canvas, "EXIT", "AGAIN?" if armed else "EXIT", "alert" if armed else "normal", scale=0.39)
+
+        _put_label(canvas, "[P] Pause  [D] Debug", SX1 + 4, 518, scale=0.36, color=TOKENS["mute"], thick=1)
 
 
 # ==========================================
@@ -980,7 +1195,9 @@ def main():
     object_detector = None
     face_landmarker = None
     cap = None
-    hud = DeskBotOpenHudRenderer()
+    aws_thread = None
+    hud = DeskBotHudRendererV38()
+    canvas = np.empty((CAM_H, CANVAS_W, 3), dtype=np.uint8)
 
     try:
         landmarker = mp.tasks.vision.PoseLandmarker.create_from_options(
@@ -1014,8 +1231,14 @@ def main():
             messagebox.showerror("Camera Error", "Unable to open camera (index 0).", parent=root)
             return
 
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 800)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 600)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, CAM_W)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, CAM_H)
+        actual_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        actual_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        print(f"[CAMERA] Capture initialized at {actual_w}x{actual_h} (panel {CAM_W}x{CAM_H}).")
+
+        aws_thread = threading.Thread(target=aws_worker_loop, daemon=True)
+        aws_thread.start()
 
         phone_accumulated = 0.0
         slouch_accumulated = 0.0
@@ -1032,6 +1255,9 @@ def main():
         last_logged_state = ""
         frame_counter = 0
         fps_smooth = 0.0
+        live_focus_score = 100
+        final_state = "Good Posture"
+        bbox_conf = None
 
         last_published_state = None
         last_published_score = -1
@@ -1043,123 +1269,138 @@ def main():
         target_landmarks = None
         target_bbox = None
 
-        print("[HUD] Starting DeskBot Cyber-HUD v3.5...")
+        print("[HUD] Starting DeskBot HUD v3.8...")
 
         while state["running"]:
             flush_acked_rows_on_main_thread()
 
-            ret, frame = cap.read()
-            if not ret or frame is None:
+            ret, raw_frame = cap.read()
+            if not ret or raw_frame is None:
                 print("[CAMERA WARNING] Frame read failed.")
                 break
 
-            frame = cv2.resize(frame, (800, 600))
-            frame = cv2.flip(frame, 1)
-            h, w, _ = frame.shape
+            raw_frame = cv2.flip(raw_frame, 1)
+            cam_panel, x_off, y_off, fit_w, fit_h = fit_aspect_preserving(raw_frame, CAM_W, CAM_H, TOKENS["bg"])
 
             now_mono = time.monotonic()
-            delta_time = max(1e-4, now_mono - last_mono)
+            delta_time = min(0.5, max(1e-3, now_mono - last_mono))
             last_mono = now_mono
-            fps_smooth = fps_smooth * 0.85 + (1.0 / delta_time) * 0.15 if fps_smooth > 0 else (1.0 / delta_time)
+            inst_fps = min(MAX_DISPLAY_FPS, 1.0 / delta_time)
+            fps_smooth = fps_smooth * 0.85 + inst_fps * 0.15 if fps_smooth > 0 else inst_fps
 
             mp_ts_ms = max(last_mp_ts_ms + 1, int(now_mono * 1000))
             last_mp_ts_ms = mp_ts_ms
             frame_counter += 1
 
-            if frame_counter % 3 == 0:
-                pose_dt = max(1e-4, now_mono - last_pose_mono)
-                obj_dt = max(1e-4, now_mono - last_obj_mono)
-                face_dt = max(1e-4, now_mono - last_face_mono)
+            if not state["paused"]:
+                if frame_counter % 3 == 0:
+                    pose_dt = min(0.5, max(1e-4, now_mono - last_pose_mono))
+                    obj_dt = min(0.5, max(1e-4, now_mono - last_obj_mono))
+                    face_dt = min(0.5, max(1e-4, now_mono - last_face_mono))
 
-                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+                    rgb_frame = cv2.cvtColor(raw_frame, cv2.COLOR_BGR2RGB)
+                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+                    src_h, src_w = raw_frame.shape[:2]
 
-                obj_result = object_detector.detect_for_video(mp_image, mp_ts_ms)
-                last_obj_mono = now_mono
-                if obj_result.detections:
-                    bbox = obj_result.detections[0].bounding_box
-                    target_bbox = [bbox.origin_x, bbox.origin_y, bbox.width, bbox.height]
-                    phone_accumulated += obj_dt
-                else:
-                    target_bbox = None
-                    phone_accumulated = max(0.0, phone_accumulated - obj_dt)
-
-                face_result = face_landmarker.detect_for_video(mp_image, mp_ts_ms)
-                last_face_mono = now_mono
-                is_drowsy_frame = False
-                if face_result.face_landmarks:
-                    if calculate_ear(face_result.face_landmarks[0], w, h) < 0.22:
-                        drowsy_accumulated += face_dt
-                        is_drowsy_frame = True
-                if not is_drowsy_frame:
-                    drowsy_accumulated = max(0.0, drowsy_accumulated - face_dt * 2.0)
-
-                pose_result = landmarker.detect_for_video(mp_image, mp_ts_ms)
-                last_pose_mono = now_mono
-                if pose_result.pose_landmarks:
-                    lm = pose_result.pose_landmarks[0]
-                    target_landmarks = lm
-                    features = calculate_geometric_features(lm)
-                    current_slouch_ratio = features[2]
-
-                    features_scaled = scaler.transform([features])
-                    probs = rf_model.predict_proba(features_scaled)[0]
-                    max_index = int(np.argmax(probs))
-                    raw_prediction = rf_model.classes_[max_index]
-
-                    if raw_prediction == "Slouching" and current_slouch_ratio > 0.70:
-                        raw_prediction = "Good Posture"
-
-                    prediction_history.append(raw_prediction)
-                    if raw_prediction == "Slouching":
-                        slouch_accumulated += pose_dt
+                    obj_result = object_detector.detect_for_video(mp_image, mp_ts_ms)
+                    last_obj_mono = now_mono
+                    if obj_result.detections:
+                        det0 = obj_result.detections[0]
+                        bbox = det0.bounding_box
+                        sx = x_off + (bbox.origin_x / max(1, src_w)) * fit_w
+                        sy = y_off + (bbox.origin_y / max(1, src_h)) * fit_h
+                        sw = (bbox.width / max(1, src_w)) * fit_w
+                        sh = (bbox.height / max(1, src_h)) * fit_h
+                        target_bbox = [sx, sy, sw, sh]
+                        bbox_conf = det0.categories[0].score if det0.categories else None
+                        phone_accumulated += obj_dt
                     else:
-                        slouch_accumulated = max(0.0, slouch_accumulated - pose_dt * 2.0)
-                else:
-                    target_landmarks = None
-                    prediction_history.append("Not At Desk")
-                    slouch_accumulated = 0.0
-                    current_slouch_ratio = 0.0
+                        target_bbox = None
+                        bbox_conf = None
+                        phone_accumulated = max(0.0, phone_accumulated - obj_dt)
 
-            final_state = "Good Posture"
-            if len(prediction_history) > 0:
-                if prediction_history.count("Not At Desk") > 5:
-                    final_state = "Not At Desk"
-                elif phone_accumulated >= state["phone_delay"]:
-                    final_state = "Phone Distraction"
-                elif drowsy_accumulated >= state["drowsy_delay"]:
-                    final_state = "Drowsy / Sleeping"
-                elif slouch_accumulated >= state["slouch_delay"]:
-                    final_state = "Slouching"
+                    face_result = face_landmarker.detect_for_video(mp_image, mp_ts_ms)
+                    last_face_mono = now_mono
+                    is_drowsy_frame = False
+                    if face_result.face_landmarks:
+                        if calculate_ear(face_result.face_landmarks[0], src_w, src_h) < 0.22:
+                            drowsy_accumulated += face_dt
+                            is_drowsy_frame = True
+                    if not is_drowsy_frame:
+                        drowsy_accumulated = max(0.0, drowsy_accumulated - face_dt * 2.0)
 
-            if final_state != last_logged_state and final_state != "Not At Desk":
-                record_session_log(state["current_user"], final_state)
-                last_logged_state = final_state
+                    pose_result = landmarker.detect_for_video(mp_image, mp_ts_ms)
+                    last_pose_mono = now_mono
+                    if pose_result.pose_landmarks:
+                        lm = pose_result.pose_landmarks[0]
+                        target_landmarks = lm
+                        features = calculate_geometric_features(lm)
+                        current_slouch_ratio = features[2]
 
-            penalty = int((slouch_accumulated * 2) + (phone_accumulated * 3) + (drowsy_accumulated * 5))
-            live_focus_score = max(0, 100 - penalty)
+                        features_scaled = scaler.transform([features])
+                        probs = rf_model.predict_proba(features_scaled)[0]
+                        max_index = int(np.argmax(probs))
+                        raw_prediction = rf_model.classes_[max_index]
 
-            state_changed = final_state != last_published_state
-            score_shifted = abs(live_focus_score - last_published_score) >= SCORE_DELTA_THRESHOLD
-            heartbeat_due = (now_mono - last_cloud_publish_mono) >= HEARTBEAT_SEC
+                        if raw_prediction == "Slouching" and current_slouch_ratio > 0.70:
+                            raw_prediction = "Good Posture"
 
-            telemetry_payload = {"posture": final_state, "focusScore": live_focus_score}
+                        prediction_history.append(raw_prediction)
+                        if raw_prediction == "Slouching":
+                            slouch_accumulated += pose_dt
+                        else:
+                            slouch_accumulated = max(0.0, slouch_accumulated - pose_dt * 2.0)
+                    else:
+                        target_landmarks = None
+                        prediction_history.append("Not At Desk")
+                        slouch_accumulated = 0.0
+                        current_slouch_ratio = 0.0
 
-            if state_changed or (now_mono - last_udp_broadcast_mono >= 2.0):
-                broadcast_lan_udp(telemetry_payload)
-                last_udp_broadcast_mono = now_mono
+                final_state = "Good Posture"
+                if len(prediction_history) > 0:
+                    if prediction_history.count("Not At Desk") > 5:
+                        final_state = "Not At Desk"
+                    elif phone_accumulated >= state["phone_delay"]:
+                        final_state = "Phone Distraction"
+                    elif drowsy_accumulated >= state["drowsy_delay"]:
+                        final_state = "Drowsy / Sleeping"
+                    elif slouch_accumulated >= state["slouch_delay"]:
+                        final_state = "Slouching"
 
-            if state_changed or score_shifted or heartbeat_due:
-                enqueue_live_publish(AWS_LIVE_TOPIC, telemetry_payload)
-                last_published_state = final_state
-                last_published_score = live_focus_score
-                last_cloud_publish_mono = now_mono
+                if final_state != last_logged_state and final_state != "Not At Desk":
+                    record_session_log(state["current_user"], final_state)
+                    last_logged_state = final_state
 
-            if target_landmarks:
+                penalty = int((slouch_accumulated * 2) + (phone_accumulated * 3) + (drowsy_accumulated * 5))
+                live_focus_score = max(0, 100 - penalty)
+
+                state_changed = final_state != last_published_state
+                score_shifted = abs(live_focus_score - last_published_score) >= SCORE_DELTA_THRESHOLD
+                heartbeat_due = (now_mono - last_cloud_publish_mono) >= HEARTBEAT_SEC
+
+                telemetry_payload = {"posture": final_state, "focusScore": live_focus_score}
+
+                if state_changed or (now_mono - last_udp_broadcast_mono >= 2.0):
+                    broadcast_lan_udp(telemetry_payload)
+                    last_udp_broadcast_mono = now_mono
+
+                if state_changed or score_shifted or heartbeat_due:
+                    if enqueue_live_publish(AWS_LIVE_TOPIC, telemetry_payload):
+                        last_published_state = final_state
+                        last_published_score = live_focus_score
+                        last_cloud_publish_mono = now_mono
+            else:
+                final_state = "Paused"
+                last_pose_mono = now_mono
+                last_obj_mono = now_mono
+                last_face_mono = now_mono
+
+            if target_landmarks and not state["paused"]:
                 for idx in [0, 11, 12, 13, 14, 15, 16]:
                     lm_pt = target_landmarks[idx]
                     if lm_pt.visibility > 0.5:
-                        tx, ty = int(lm_pt.x * w), int(lm_pt.y * h)
+                        tx = x_off + lm_pt.x * fit_w
+                        ty = y_off + lm_pt.y * fit_h
                         if idx not in smoothed_landmarks:
                             smoothed_landmarks[idx] = [float(tx), float(ty)]
                         else:
@@ -1170,7 +1411,7 @@ def main():
             else:
                 smoothed_landmarks.clear()
 
-            if target_bbox:
+            if target_bbox and not state["paused"]:
                 tx, ty, tw, th = target_bbox
                 if smoothed_bbox is None:
                     smoothed_bbox = [float(tx), float(ty), float(tw), float(th)]
@@ -1182,11 +1423,14 @@ def main():
             else:
                 smoothed_bbox = None
 
+            canvas[:, :CAM_W] = cam_panel
             hud.render(
-                frame,
+                canvas,
                 {
                     "operator": state["current_user"],
                     "final_state": final_state,
+                    "focus": live_focus_score,
+                    "paused": state["paused"],
                     "slouch_delay": state["slouch_delay"],
                     "drowsy_delay": state["drowsy_delay"],
                     "phone_delay": state["phone_delay"],
@@ -1198,18 +1442,25 @@ def main():
                     "pub_accepted": publish_accepted,
                     "pub_acked": publish_acked,
                     "batches_pending": historical_batches_pending,
+                    "in_flight_batches": in_flight_batch_count,
                     "coalesced": live_updates_coalesced,
                     "fps": fps_smooth,
                     "smoothed_landmarks": smoothed_landmarks,
                     "smoothed_bbox": smoothed_bbox,
+                    "bbox_conf": bbox_conf,
                 },
             )
 
-            cv2.imshow(WINDOW_TITLE, frame)
+            cv2.imshow(WINDOW_TITLE, canvas)
             key = cv2.waitKey(1) & 0xFF
             if key == ord("q"):
                 state["running"] = False
                 break
+            elif key == ord("p"):
+                state["paused"] = not state["paused"]
+                _set_toast("AI PAUSED" if state["paused"] else "AI RESUMED", (251, 191, 36), 1.5)
+            elif key == ord("d"):
+                ui_state["debug"] = not ui_state["debug"]
 
             try:
                 if cv2.getWindowProperty(WINDOW_TITLE, cv2.WND_PROP_VISIBLE) < 1:
@@ -1221,8 +1472,13 @@ def main():
 
     finally:
         state["running"] = False
-        if aws_thread.is_alive():
-            aws_thread.join(timeout=1.5)
+        if aws_thread is not None and aws_thread.is_alive():
+            aws_thread.join(timeout=4.0)
+        try:
+            if mqtt_configured:
+                mqtt_client.disconnect()
+        except Exception:
+            pass
         if cap is not None:
             try:
                 cap.release()

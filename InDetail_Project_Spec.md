@@ -598,3 +598,12 @@ DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RA
   - 10-volunteer posture classification accuracy across lighting conditions (`core_posture.py` RF/MLP + Spine Ratio safeguard).
 
 *Author: Om Kasvala — Marwadi University ICT Department — DeskBot OS Capstone Project*
+
+---
+
+## 10. Python Vision HUD v3.8 — Verified Runtime Benchmarks & Architecture (Dec 2026)
+
+* **Measured Memory (Working Set / Peak):** 403.6 MB at 6s warmup (404.6 MB peak), rising to 478.6 MB active (478.6 MB peak) and 473.2 MB paused (479.8 MB peak), releasing cleanly on exit.
+* **Measured CPU Activity:** Cumulative CPU time moved from 4.86s (6s warmup) to 11.73s (+10s active run, ~6.87s CPU delta) and 30.11s after pause/wait intervals.
+* **HUD Design & Scope:** Compact 860x540 canvas (640x540 aspect-preserving camera panel + 220px dark sidebar) with PAUSE AI ([P]), SYNC, STATS, DELAYS, two-click EXIT, toast feedback, and [D] debug toggle; profile/user management and extended app controls belong in the Android companion app (com.deskbot.os).
+* **Preserved Contracts:** deskbot/posture/live (QoS 0), deskbot/analytics/sync (QoS 1 + PUBACK before marking synced_to_cloud = 1), LAN UDP port 4210, deskbot_config.json, and session_logs.

@@ -1,4 +1,5 @@
 import os
+import sys
 
 # Suppress MediaPipe / TensorFlow C++ Clearcut and feedback warnings before importing mediapipe
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
@@ -26,7 +27,7 @@ from AWSIoTPythonSDK.MQTTLib import AWSIoTMQTTClient
 # ==========================================
 # --- 0. DYNAMIC PATHS & CLOUD CONFIG ---
 # ==========================================
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
 CERTS_DIR = os.path.join(BASE_DIR, "certs")
 MODELS_DIR = os.path.join(BASE_DIR, "models")
 CONFIG_FILE = os.path.join(BASE_DIR, "deskbot_config.json")

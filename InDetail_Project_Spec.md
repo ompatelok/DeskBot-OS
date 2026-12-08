@@ -616,3 +616,12 @@ DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RA
 * **Private Bytes & CPU Time:** PrivateMB reached 1238.2 MB under active vision/runtime load; cumulative CPU_Sec measured 4.48s (warmup), 11.41s (BALANCED +10s), 85.08s (ECO BG sample), and 96.59s (PAUSED sample).
 * **Controls & Modes:** Compact 860x540 canvas (640x540 aspect-preserving camera + 220px sidebar) with PAUSE AI ([P]), SYNC, MODE ([M] toggling BALANCED and ECO BG), DELAYS, and two-click EXIT.
 * **Preserved Interfaces:** deskbot/posture/live (QoS 0), deskbot/analytics/sync (QoS 1 + PUBACK before marking synced_to_cloud = 1), LAN UDP port 4210, deskbot_config.json, and session_logs.
+
+---
+
+## 10. HUD v3.8 & Standalone Executable Rollout (Dec 2026)
+
+* **HUD & Mode Selection:** Compact 860x540 layout (640x540 aspect-preserving camera + 220px sidebar) with BALANCED and ECO BG ([M]), PAUSE AI ([P]), SYNC, DELAYS, and two-click EXIT.
+* **Prior Python HUD Benchmark (PID 11144):** Working Set measured 405.5 MB warmup, 470.8 MB active (BALANCED +10s), 411.5 MB in ECO BG, and 345.4 MB paused (PeakMB 484.2 MB, PrivateMB 1238.2 MB), releasing cleanly on exit.
+* **Standalone Executable:** Built with PyInstaller (--onedir, --windowed) as DeskBot_HUD.exe with sys.executable path support and external models/, certs/, deskbot_config.json, and MediaPipe assets.
+* **Preserved Contracts:** deskbot/posture/live (QoS 0), deskbot/analytics/sync (QoS 1 + PUBACK before setting synced_to_cloud = 1), LAN UDP port 4210, deskbot_config.json, and session_logs.

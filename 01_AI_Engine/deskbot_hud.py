@@ -17,11 +17,8 @@ import sqlite3
 import tempfile
 import threading
 import tkinter as tk
-from datetime import datetime
-from tkinter import simpledialog, messagebox
 from collections import deque
-from matplotlib.gridspec import GridSpec
-import matplotlib.pyplot as plt
+from tkinter import simpledialog, messagebox
 import requests
 from AWSIoTPythonSDK.MQTTLib import AWSIoTMQTTClient
 
@@ -41,9 +38,10 @@ CANVAS_W = CAM_W + SB_W
 SX1, SX2 = CAM_W + 12, CANVAS_W - 12
 HIT_SLOP = 3
 MAX_DISPLAY_FPS = 120.0
+ECO_DISPLAY_FPS = 20.0
 
 DEFAULT_CONFIG = {
-    "version": "3.8.0-CompactHUD",
+    "version": "3.8.0-ModeSelectableHUD",
     "device_id": "DeskBot_Unit_01",
     "ai_delays": {
         "slouch_delay": 5,
@@ -142,8 +140,10 @@ if "YOUR_NEW" in str(app_config["aws"].get("endpoint", "")):
 # ==========================================
 # --- 1. SETTINGS & STATE ---
 # ==========================================
+# modes: "BALANCED" (default best-fit) | "ECO_BG" (low-need background mode for daily work)
 state = {
     "current_user": "Om Kasvala",
+    "bg_mode": "BALANCED",
     "slouch_delay": app_config["ai_delays"]["slouch_delay"],
     "drowsy_delay": app_config["ai_delays"]["drowsy_delay"],
     "phone_delay": app_config["ai_delays"]["phone_delay"],
@@ -151,11 +151,14 @@ state = {
     "running": True,
 }
 
-# Compact sidebar button layout (x: SX1..SX2 = 652..848)
+# Compact sidebar buttons:
+# Row 1: PAUSE AI (full width)
+# Row 2: SYNC (left) | MODE (right — choose BALANCED vs ECO_BG)
+# Row 3: DELAYS (left) | EXIT (right — 2-click arm)
 SIDEBAR_BUTTONS = {
     "PAUSE": (SX1, 356, SX2, 396),
     "SYNC": (SX1, 404, SX1 + 94, 442),
-    "REPORT": (SX1 + 102, 404, SX2, 442),
+    "MODE": (SX1 + 102, 404, SX2, 442),
     "SETTING": (SX1, 450, SX1 + 94, 488),
     "EXIT": (SX1 + 102, 450, SX2, 488),
 }
@@ -217,185 +220,7 @@ def flush_acked_rows_on_main_thread():
 
 
 # ==========================================
-# --- 3. ANALYTICS ENGINE (MAIN THREAD) ---
-# ==========================================
-def format_time(seconds):
-    seconds = max(0.0, float(seconds))
-    if seconds < 3600:
-        return f"{int(seconds // 60)}m {int(seconds % 60)}s"
-    hours = int(seconds // 3600)
-    minutes = int((seconds % 3600) // 60)
-    return f"{hours}h {minutes}m"
-
-
-def generate_report(user_name, time_range):
-    """Renders Matplotlib analytics non-blockingly on main thread."""
-    print(f"Generating {time_range} local report...")
-    if time_range == "Daily":
-        query_modifier = "date('now', 'localtime')"
-        title_text = "Daily"
-    elif time_range == "Weekly":
-        query_modifier = "datetime('now', '-7 days', 'localtime')"
-        title_text = "7-Day Weekly"
-    elif time_range == "Monthly":
-        query_modifier = "datetime('now', '-30 days', 'localtime')"
-        title_text = "30-Day Monthly"
-    else:
-        return
-
-    with db_lock:
-        cursor = db_conn.cursor()
-        cursor.execute(
-            f"""
-            SELECT timestamp, ai_state
-            FROM session_logs
-            WHERE user = ? AND timestamp >= {query_modifier}
-            ORDER BY timestamp ASC
-            """,
-            (user_name,),
-        )
-        logs = cursor.fetchall()
-
-    if len(logs) < 1:
-        messagebox.showinfo("Not Enough Data", f"No data found for the {time_range} timeframe.", parent=root)
-        return
-
-    state_durations = {
-        "Good Posture": 0.0,
-        "Slouching": 0.0,
-        "Phone Distraction": 0.0,
-        "Drowsy / Sleeping": 0.0,
-        "Not At Desk": 0.0,
-    }
-
-    for i in range(len(logs) - 1):
-        t1 = datetime.strptime(logs[i][0], "%Y-%m-%d %H:%M:%S")
-        t2 = datetime.strptime(logs[i + 1][0], "%Y-%m-%d %H:%M:%S")
-        duration = (t2 - t1).total_seconds()
-        if 0 <= duration < 3600:
-            logged_state = logs[i][1]
-            if logged_state in state_durations:
-                state_durations[logged_state] += duration
-
-    last_log_time = datetime.strptime(logs[-1][0], "%Y-%m-%d %H:%M:%S")
-    time_to_now = (datetime.now() - last_log_time).total_seconds()
-    if 0 <= time_to_now < 3600:
-        last_logged_state = logs[-1][1]
-        if last_logged_state in state_durations:
-            state_durations[last_logged_state] += time_to_now
-
-    total_tracked_time = sum(state_durations.values())
-    if total_tracked_time < 5:
-        messagebox.showinfo("Report Error", "Gathering data... please work for a few more seconds.", parent=root)
-        return
-
-    labels, sizes, colors, bar_labels, bar_sizes = [], [], [], [], []
-    color_map = {
-        "Good Posture": "#34D399",
-        "Slouching": "#FBBF24",
-        "Phone Distraction": "#F87171",
-        "Drowsy / Sleeping": "#818CF8",
-        "Not At Desk": "#8B98A8",
-    }
-
-    for st, dur in sorted(state_durations.items(), key=lambda item: item[1], reverse=True):
-        if dur > 0:
-            labels.append(f"{st} ({format_time(dur)})")
-            sizes.append(dur)
-            colors.append(color_map[st])
-            bar_labels.append(st)
-            bar_sizes.append(dur / 60.0)
-
-    efficiency_score = int((state_durations["Good Posture"] / total_tracked_time) * 100)
-
-    plt.style.use("dark_background")
-    fig = plt.figure(figsize=(11, 5.5))
-    fig.patch.set_facecolor("#0F1318")
-    fig.canvas.manager.set_window_title("DeskBot OS - Executive Analytics")
-
-    gs = GridSpec(1, 2, width_ratios=[1.2, 1])
-    ax1 = fig.add_subplot(gs[0])
-    ax2 = fig.add_subplot(gs[1])
-    ax1.set_facecolor("#171C23")
-    ax2.set_facecolor("#171C23")
-
-    wedges, _, autotexts = ax1.pie(
-        sizes,
-        colors=colors,
-        autopct="%1.1f%%",
-        startangle=140,
-        pctdistance=0.82,
-        explode=[0.02] * len(sizes),
-        wedgeprops=dict(width=0.4, edgecolor="#0F1318", linewidth=2),
-    )
-    plt.setp(autotexts, size=10, weight="bold", color="white")
-    ax1.legend(
-        wedges,
-        labels,
-        title="State Breakdown",
-        loc="center left",
-        bbox_to_anchor=(0.9, 0, 0.5, 1),
-        frameon=False,
-        fontsize=10,
-        title_fontsize=12,
-    )
-    ax1.text(0, 0, f"INDEX\n{efficiency_score}%", ha="center", va="center", fontsize=19, fontweight="bold", color="#38BDF8")
-    ax1.set_title(f"{title_text} Overview", fontsize=13, fontweight="bold", color="white", fontfamily="monospace")
-
-    y_pos = np.arange(len(bar_labels))
-    bars = ax2.barh(y_pos, bar_sizes, color=colors, edgecolor="#2B3440", height=0.55)
-    ax2.set_yticks(y_pos)
-    ax2.set_yticklabels(bar_labels, fontsize=10, fontfamily="monospace")
-    ax2.invert_yaxis()
-    ax2.set_xlabel("Total Minutes", fontsize=10, color="#8B98A8", fontfamily="monospace")
-    ax2.set_title("Absolute Time Distribution", fontsize=13, fontweight="bold", color="white", fontfamily="monospace")
-
-    max_bar = max(bar_sizes) if bar_sizes else 1.0
-    for bar in bars:
-        width = bar.get_width()
-        ax2.text(
-            width + (max_bar * 0.02),
-            bar.get_y() + bar.get_height() / 2,
-            f"{int(width)}m",
-            ha="left",
-            va="center",
-            fontsize=9,
-            color="white",
-            fontfamily="monospace",
-        )
-
-    ax2.spines["top"].set_visible(False)
-    ax2.spines["right"].set_visible(False)
-    ax2.spines["left"].set_color("#2B3440")
-    ax2.spines["bottom"].set_color("#2B3440")
-    ax2.xaxis.grid(True, linestyle="--", alpha=0.2, color="#8B98A8")
-
-    current_time_str = datetime.now().strftime("%B %d, %Y | %I:%M %p")
-    fig.suptitle(
-        f"DeskBot Advanced Analytics // {user_name.upper()}",
-        fontsize=15,
-        fontweight="bold",
-        y=0.98,
-        color="#38BDF8",
-        fontfamily="monospace",
-    )
-    fig.text(
-        0.5,
-        0.02,
-        f"Total Tracked Time: {format_time(total_tracked_time)}  |  Report Generated Locally: {current_time_str}",
-        ha="center",
-        fontsize=9,
-        color="#8B98A8",
-        fontfamily="monospace",
-    )
-
-    plt.tight_layout(rect=[0, 0.05, 1, 0.9])
-    plt.show(block=False)
-    plt.pause(0.05)
-
-
-# ==========================================
-# --- 4. HYBRID NETWORK ENGINE ---
+# --- 3. HYBRID NETWORK ENGINE ---
 # ==========================================
 AWS_ENDPOINT = app_config["aws"]["endpoint"]
 AWS_PORT = int(app_config["aws"]["port"])
@@ -677,7 +502,7 @@ def enqueue_batch_publish(topic, payload_dict, row_ids):
 
 
 # ==========================================
-# --- 5. UI MOUSE & MODAL CALLBACKS ---
+# --- 4. UI MOUSE & MODAL CALLBACKS ---
 # ==========================================
 last_click_time = 0.0
 ui_state = {
@@ -694,6 +519,15 @@ def _set_toast(text, color=(56, 189, 248), duration_sec=2.0):
     ui_state["toast_text"] = text
     ui_state["toast_color"] = color
     ui_state["toast_until_mono"] = time.monotonic() + duration_sec
+
+
+def _toggle_bg_mode():
+    if state["bg_mode"] == "BALANCED":
+        state["bg_mode"] = "ECO_BG"
+        _set_toast("MODE: ECO BG (LOW OVERHEAD)", (52, 211, 153), 2.0)
+    else:
+        state["bg_mode"] = "BALANCED"
+        _set_toast("MODE: BALANCED (BEST FIT)", (56, 189, 248), 2.0)
 
 
 def _hit_test(x, y):
@@ -734,6 +568,9 @@ def mouse_click(event, x, y, flags, param):
     if action == "PAUSE":
         state["paused"] = not state["paused"]
         _set_toast("AI PAUSED" if state["paused"] else "AI RESUMED", (251, 191, 36), 1.5)
+
+    elif action == "MODE":
+        _toggle_bg_mode()
 
     elif action == "SETTING":
         def _ask_delays():
@@ -792,24 +629,6 @@ def mouse_click(event, x, y, flags, param):
         else:
             _set_toast("ALL LOGS SYNCED", (52, 211, 153), 1.8)
 
-    elif action == "REPORT":
-        def _ask_report():
-            choice = simpledialog.askinteger(
-                "Analytics Engine",
-                "Select Report Type:\n\n1 = Daily (Today)\n2 = Weekly (Last 7 Days)\n3 = Monthly (Last 30 Days)",
-                parent=root,
-                minvalue=1,
-                maxvalue=3,
-            )
-            if choice == 1:
-                generate_report(state["current_user"], "Daily")
-            elif choice == 2:
-                generate_report(state["current_user"], "Weekly")
-            elif choice == 3:
-                generate_report(state["current_user"], "Monthly")
-
-        _run_modal_with_pause(_ask_report)
-
     elif action == "EXIT":
         if (current_m - ui_state["exit_armed_mono"]) < 3.0:
             state["running"] = False
@@ -819,7 +638,7 @@ def mouse_click(event, x, y, flags, param):
 
 
 # ==========================================
-# --- 6. GEOMETRY & MODEL UTILITIES ---
+# --- 5. GEOMETRY & MODEL UTILITIES ---
 # ==========================================
 def download_model_safely(url, filepath):
     if os.path.exists(filepath) and os.path.getsize(filepath) > 1024:
@@ -864,7 +683,7 @@ def validate_rf_bundle(model_data):
     return rf_model, scaler
 
 
-def fit_aspect_preserving(frame, target_w=CAM_W, target_h=CAM_H, bg_bgr=(15, 19, 24)):
+def fit_aspect_preserving(frame, target_w=CAM_W, target_h=CAM_H, bg_bgr=(15, 19, 24), out_buf=None):
     """Fits camera frame into target_w x target_h without stretching; returns (img, x_off, y_off, fit_w, fit_h)."""
     src_h, src_w = frame.shape[:2]
     if src_w == target_w and src_h == target_h:
@@ -874,7 +693,7 @@ def fit_aspect_preserving(frame, target_w=CAM_W, target_h=CAM_H, bg_bgr=(15, 19,
     fit_h = max(1, int(round(src_h * scale)))
     interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR
     resized = cv2.resize(frame, (fit_w, fit_h), interpolation=interp)
-    out = np.empty((target_h, target_w, 3), dtype=np.uint8)
+    out = out_buf if (out_buf is not None and out_buf.shape == (target_h, target_w, 3)) else np.empty((target_h, target_w, 3), dtype=np.uint8)
     out[:] = bg_bgr
     x_off = (target_w - fit_w) // 2
     y_off = (target_h - fit_h) // 2
@@ -928,7 +747,7 @@ def calculate_ear(face_landmarks_list, w, h):
 
 
 # ==========================================
-# --- 7. COMPACT v3.8 HUD RENDERER ---
+# --- 6. COMPACT HUD RENDERER ---
 # ==========================================
 HUD_FONT = cv2.FONT_HERSHEY_SIMPLEX
 HUD_AA = cv2.LINE_AA
@@ -1010,8 +829,8 @@ def _draw_pill_chip(img, x, y, text, accent_color, scale=0.48):
     _put_label(img, text, x + 24, y + 19, scale=scale, color=TOKENS["text"], thick=1)
 
 
-class DeskBotHudRendererV38:
-    """Compact 860x540 companion HUD designed to sit cleanly alongside daily desktop tasks."""
+class DeskBotHudRenderer:
+    """Compact 860x540 companion HUD with selectable BALANCED / ECO_BG mode."""
 
     def __init__(self):
         self.start_monotonic = time.monotonic()
@@ -1066,6 +885,7 @@ class DeskBotHudRendererV38:
             "normal": (TOKENS["hi"], TOKENS["line"], TOKENS["text"]),
             "hover": (_mix_bgr(TOKENS["acc"], TOKENS["hi"], 0.15), TOKENS["acc"], TOKENS["text"]),
             "active": (_mix_bgr(TOKENS["acc"], TOKENS["card"], 0.25), TOKENS["acc"], TOKENS["acc"]),
+            "eco": (_mix_bgr(TOKENS["ok"], TOKENS["card"], 0.22), TOKENS["ok"], TOKENS["ok"]),
             "alert": (_mix_bgr(TOKENS["bad"], TOKENS["card"], 0.25), TOKENS["bad"], TOKENS["bad"]),
             "disabled": (TOKENS["card"], TOKENS["off"], TOKENS["off"]),
         }
@@ -1085,6 +905,7 @@ class DeskBotHudRendererV38:
         st = ctx["final_state"]
         st_col = STATE_COLORS.get(st, TOKENS["mute"])
         aws = ctx["aws_connected"]
+        bg_mode = ctx["bg_mode"]
 
         cv2.rectangle(canvas, (0, 0), (CAM_W - 1, 3), st_col, -1)
         _draw_pill_chip(canvas, 14, 14, st.upper(), st_col, scale=0.46)
@@ -1131,7 +952,7 @@ class DeskBotHudRendererV38:
         uptime_min = int((now_m - self.start_monotonic) // 60)
         fps_capped = min(MAX_DISPLAY_FPS, float(ctx["fps"]))
         sys_rows = (
-            ("OP", ctx["operator"][:12], TOKENS["text"]),
+            ("MODE", "ECO BG" if bg_mode == "ECO_BG" else "BALANCED", TOKENS["ok"] if bg_mode == "ECO_BG" else TOKENS["acc"]),
             ("SPINE", f"{ctx['slouch_ratio']:.2f}", TOKENS["ok"] if ctx["slouch_ratio"] > 0.70 else TOKENS["bad"]),
             ("UPLINK", "AWS+LAN" if aws else "LAN ONLY", TOKENS["ok"] if aws else TOKENS["warn"]),
             ("FPS/UP", f"{fps_capped:.0f} / {uptime_min}m", TOKENS["text"]),
@@ -1146,17 +967,17 @@ class DeskBotHudRendererV38:
         syncing = ctx["in_flight_batches"] > 0
         sync_st = "active" if syncing else ("normal" if aws else "disabled")
         self._draw_button(canvas, "SYNC", "SYNCING" if syncing else "SYNC", sync_st, badge_count=ctx["batches_pending"] or None, scale=0.39)
-        self._draw_button(canvas, "REPORT", "STATS", "normal", scale=0.39)
+        self._draw_button(canvas, "MODE", "ECO BG" if bg_mode == "ECO_BG" else "MODE", "eco" if bg_mode == "ECO_BG" else "normal", scale=0.39)
         self._draw_button(canvas, "SETTING", "DELAYS", "normal", scale=0.39)
 
         armed = (now_m - ui_state["exit_armed_mono"]) < 3.0
         self._draw_button(canvas, "EXIT", "AGAIN?" if armed else "EXIT", "alert" if armed else "normal", scale=0.39)
 
-        _put_label(canvas, "[P] Pause  [D] Debug", SX1 + 4, 518, scale=0.36, color=TOKENS["mute"], thick=1)
+        _put_label(canvas, "[P] Pause [M] Mode [D] Dbg", SX1 + 2, 518, scale=0.34, color=TOKENS["mute"], thick=1)
 
 
 # ==========================================
-# --- 8. MAIN ENGINE LOOP ---
+# --- 7. MAIN ENGINE LOOP ---
 # ==========================================
 def main():
     pose_task_path = os.path.join(MODELS_DIR, "pose_landmarker_lite.task")
@@ -1196,8 +1017,10 @@ def main():
     face_landmarker = None
     cap = None
     aws_thread = None
-    hud = DeskBotHudRendererV38()
+    hud = DeskBotHudRenderer()
     canvas = np.empty((CAM_H, CANVAS_W, 3), dtype=np.uint8)
+    fit_buf = np.empty((CAM_H, CAM_W, 3), dtype=np.uint8)
+    rgb_buf = np.empty((CAM_H, CAM_W, 3), dtype=np.uint8)
 
     try:
         landmarker = mp.tasks.vision.PoseLandmarker.create_from_options(
@@ -1210,7 +1033,7 @@ def main():
             mp.tasks.vision.ObjectDetectorOptions(
                 base_options=BaseOptions(model_asset_path=obj_tflite_path),
                 running_mode=VisionRunningMode.VIDEO,
-                max_results=2,
+                max_results=1,
                 category_allowlist=["cell phone"],
                 score_threshold=0.30,
             )
@@ -1269,9 +1092,10 @@ def main():
         target_landmarks = None
         target_bbox = None
 
-        print("[HUD] Starting DeskBot HUD v3.8...")
+        print("[HUD] Starting DeskBot HUD v3.8 (Mode: BALANCED)...")
 
         while state["running"]:
+            loop_start_mono = time.monotonic()
             flush_acked_rows_on_main_thread()
 
             ret, raw_frame = cap.read()
@@ -1279,8 +1103,10 @@ def main():
                 print("[CAMERA WARNING] Frame read failed.")
                 break
 
-            raw_frame = cv2.flip(raw_frame, 1)
-            cam_panel, x_off, y_off, fit_w, fit_h = fit_aspect_preserving(raw_frame, CAM_W, CAM_H, TOKENS["bg"])
+            cv2.flip(raw_frame, 1, dst=raw_frame)
+            cam_panel, x_off, y_off, fit_w, fit_h = fit_aspect_preserving(
+                raw_frame, CAM_W, CAM_H, TOKENS["bg"], out_buf=fit_buf
+            )
 
             now_mono = time.monotonic()
             delta_time = min(0.5, max(1e-3, now_mono - last_mono))
@@ -1292,26 +1118,39 @@ def main():
             last_mp_ts_ms = mp_ts_ms
             frame_counter += 1
 
+            is_eco = state["bg_mode"] == "ECO_BG"
+            infer_stride = 5 if is_eco else 3
+
             if not state["paused"]:
-                if frame_counter % 3 == 0:
+                if frame_counter % infer_stride == 0:
                     pose_dt = min(0.5, max(1e-4, now_mono - last_pose_mono))
                     obj_dt = min(0.5, max(1e-4, now_mono - last_obj_mono))
                     face_dt = min(0.5, max(1e-4, now_mono - last_face_mono))
 
-                    rgb_frame = cv2.cvtColor(raw_frame, cv2.COLOR_BGR2RGB)
-                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
-                    src_h, src_w = raw_frame.shape[:2]
+                    if cam_panel.shape[0] == CAM_H and cam_panel.shape[1] == CAM_W:
+                        cv2.cvtColor(cam_panel, cv2.COLOR_BGR2RGB, dst=rgb_buf)
+                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_buf)
+                        ref_w, ref_h = CAM_W, CAM_H
+                        use_panel_coords = True
+                    else:
+                        rgb_tmp = cv2.cvtColor(raw_frame, cv2.COLOR_BGR2RGB)
+                        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_tmp)
+                        ref_h, ref_w = raw_frame.shape[:2]
+                        use_panel_coords = False
 
                     obj_result = object_detector.detect_for_video(mp_image, mp_ts_ms)
                     last_obj_mono = now_mono
                     if obj_result.detections:
                         det0 = obj_result.detections[0]
                         bbox = det0.bounding_box
-                        sx = x_off + (bbox.origin_x / max(1, src_w)) * fit_w
-                        sy = y_off + (bbox.origin_y / max(1, src_h)) * fit_h
-                        sw = (bbox.width / max(1, src_w)) * fit_w
-                        sh = (bbox.height / max(1, src_h)) * fit_h
-                        target_bbox = [sx, sy, sw, sh]
+                        if use_panel_coords:
+                            target_bbox = [bbox.origin_x, bbox.origin_y, bbox.width, bbox.height]
+                        else:
+                            sx = x_off + (bbox.origin_x / max(1, ref_w)) * fit_w
+                            sy = y_off + (bbox.origin_y / max(1, ref_h)) * fit_h
+                            sw = (bbox.width / max(1, ref_w)) * fit_w
+                            sh = (bbox.height / max(1, ref_h)) * fit_h
+                            target_bbox = [sx, sy, sw, sh]
                         bbox_conf = det0.categories[0].score if det0.categories else None
                         phone_accumulated += obj_dt
                     else:
@@ -1323,7 +1162,7 @@ def main():
                     last_face_mono = now_mono
                     is_drowsy_frame = False
                     if face_result.face_landmarks:
-                        if calculate_ear(face_result.face_landmarks[0], src_w, src_h) < 0.22:
+                        if calculate_ear(face_result.face_landmarks[0], ref_w, ref_h) < 0.22:
                             drowsy_accumulated += face_dt
                             is_drowsy_frame = True
                     if not is_drowsy_frame:
@@ -1379,8 +1218,9 @@ def main():
                 heartbeat_due = (now_mono - last_cloud_publish_mono) >= HEARTBEAT_SEC
 
                 telemetry_payload = {"posture": final_state, "focusScore": live_focus_score}
+                udp_interval = 3.5 if is_eco else 2.0
 
-                if state_changed or (now_mono - last_udp_broadcast_mono >= 2.0):
+                if state_changed or (now_mono - last_udp_broadcast_mono >= udp_interval):
                     broadcast_lan_udp(telemetry_payload)
                     last_udp_broadcast_mono = now_mono
 
@@ -1428,6 +1268,7 @@ def main():
                 canvas,
                 {
                     "operator": state["current_user"],
+                    "bg_mode": state["bg_mode"],
                     "final_state": final_state,
                     "focus": live_focus_score,
                     "paused": state["paused"],
@@ -1459,8 +1300,17 @@ def main():
             elif key == ord("p"):
                 state["paused"] = not state["paused"]
                 _set_toast("AI PAUSED" if state["paused"] else "AI RESUMED", (251, 191, 36), 1.5)
+            elif key == ord("m"):
+                _toggle_bg_mode()
             elif key == ord("d"):
                 ui_state["debug"] = not ui_state["debug"]
+
+            if state["paused"] or is_eco:
+                min_frame_period = 1.0 / ECO_DISPLAY_FPS
+                elapsed_loop = time.monotonic() - loop_start_mono
+                rem = min_frame_period - elapsed_loop
+                if rem > 0.002:
+                    time.sleep(min(0.04, rem))
 
             try:
                 if cv2.getWindowProperty(WINDOW_TITLE, cv2.WND_PROP_VISIBLE) < 1:

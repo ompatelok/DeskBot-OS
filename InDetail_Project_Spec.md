@@ -607,3 +607,12 @@ DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RA
 * **Measured CPU Activity:** Cumulative CPU time moved from 4.86s (6s warmup) to 11.73s (+10s active run, ~6.87s CPU delta) and 30.11s after pause/wait intervals.
 * **HUD Design & Scope:** Compact 860x540 canvas (640x540 aspect-preserving camera panel + 220px dark sidebar) with PAUSE AI ([P]), SYNC, STATS, DELAYS, two-click EXIT, toast feedback, and [D] debug toggle; profile/user management and extended app controls belong in the Android companion app (com.deskbot.os).
 * **Preserved Contracts:** deskbot/posture/live (QoS 0), deskbot/analytics/sync (QoS 1 + PUBACK before marking synced_to_cloud = 1), LAN UDP port 4210, deskbot_config.json, and session_logs.
+
+---
+
+## 10. Python Vision HUD v3.8 — Verified Runtime Benchmarks & Architecture
+
+* **Working Set RAM (PID 11144):** 405.5 MB warmup, 470.8 MB active (BALANCED +10s), 411.5 MB in ECO BG, and 345.4 MB when PAUSED (PeakMB 484.2 MB), releasing cleanly on exit.
+* **Private Bytes & CPU Time:** PrivateMB reached 1238.2 MB under active vision/runtime load; cumulative CPU_Sec measured 4.48s (warmup), 11.41s (BALANCED +10s), 85.08s (ECO BG sample), and 96.59s (PAUSED sample).
+* **Controls & Modes:** Compact 860x540 canvas (640x540 aspect-preserving camera + 220px sidebar) with PAUSE AI ([P]), SYNC, MODE ([M] toggling BALANCED and ECO BG), DELAYS, and two-click EXIT.
+* **Preserved Interfaces:** deskbot/posture/live (QoS 0), deskbot/analytics/sync (QoS 1 + PUBACK before marking synced_to_cloud = 1), LAN UDP port 4210, deskbot_config.json, and session_logs.

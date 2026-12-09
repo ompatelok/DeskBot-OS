@@ -44,7 +44,7 @@ fun HomeScreen(
     latencyMs: Long = -1L,
     showPixelGrid: Boolean = false,
     topAppsSlot: @Composable () -> Unit = {},
-    onQuickWaterLog: () -> Unit = {},
+    onNavigateToReport: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onRefreshConnection: () -> Unit,
     onNavigateToBridge: () -> Unit,
@@ -227,7 +227,7 @@ fun HomeScreen(
             DotMatrixCard(
                 modifier = Modifier
                     .weight(1f)
-                    .clickable { onQuickWaterLog() },
+                    .clickable { onNavigateToReport() },
                 contentAlpha = offlineAlpha
             ) {
                 Row(
@@ -236,7 +236,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("HYDRATION", style = DotMatrixType.SectionTitle)
-                    Text("+ LOG", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Ok, fontSize = 9.sp))
+                    Text("HW SYNC", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Ok, fontSize = 9.sp))
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 DotNumeral(

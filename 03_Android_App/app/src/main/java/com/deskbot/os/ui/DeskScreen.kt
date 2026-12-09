@@ -5,6 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,8 +69,11 @@ fun DeskScreen(
     val tasksOnDeskBotCount = tasks.take(6).size
     val enabledEvents = timetableEvents.filter { it.isEnabled }
     val eventsOnDeskBotCount = enabledEvents.take(10).size
-    val scrollState = rememberScrollState()
-    val isScrolled = scrollState.value > 60
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(selectedTab) {
+        listState.scrollToItem(0)
+    }
 
     Box(
         modifier = modifier
@@ -74,7 +81,7 @@ fun DeskScreen(
             .background(DotMatrixColors.Bg)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Flat underline TASKS | TIMETABLE tabs
+            // Pinned non-scrolling header: flat underline TASKS | TIMETABLE tabs + SYNCED chip + CLEAR ALL
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -106,7 +113,6 @@ fun DeskScreen(
                 }
             }
 
-            // Combined ● SYNCED · count chip + CLEAR ALL
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -134,36 +140,20 @@ fun DeskScreen(
                 )
             }
 
-            // Sticky 96dp collapsed OLED preview when scrolled
-            if (isScrolled) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(96.dp)
-                        .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 4.dp)
-                ) {
-                    OledPreviewCard(
-                        screen = if (selectedTab == DeskTab.TASKS) OledPreviewScreen.TASKS else OledPreviewScreen.TIMETABLE,
-                        isOnline = isOnline,
-                        tasks = tasks,
-                        timetableEvents = timetableEvents,
-                        batCalibrated = false,
-                        batteryPct = -1,
-                        showHeaderMeta = false,
-                        showPixelGrid = showPixelGrid
-                    )
-                }
-            }
-
-            Column(
+            LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 8.dp),
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(
+                    start = DotMatrixSpacing.ScreenMargin,
+                    end = DotMatrixSpacing.ScreenMargin,
+                    top = 8.dp,
+                    bottom = 96.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(DotMatrixSpacing.CardGap)
             ) {
-                if (!isScrolled) {
+                item(key = "oled_preview") {
                     OledPreviewCard(
                         screen = if (selectedTab == DeskTab.TASKS) OledPreviewScreen.TASKS else OledPreviewScreen.TIMETABLE,
                         isOnline = isOnline,
@@ -175,206 +165,203 @@ fun DeskScreen(
                     )
                 }
 
-            if (selectedTab == DeskTab.TASKS) {
-                if (tasks.isEmpty()) {
-                    DotMatrixCard {
-                        Text("NO TASKS", style = DotMatrixType.SectionTitle)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Tap + ADD below to create up to 6 tasks synced directly to the DeskBot OLED.",
-                            style = DotMatrixType.BodySans
-                        )
-                    }
-                } else {
-                    tasks.forEachIndexed { idx, task ->
-                        val onDevice = idx < 6
-                        DotMatrixCard(
-                            modifier = Modifier.clickable {
-                                editingTask = task
-                                showTaskSheet = true
-                            },
-                            contentAlpha = if (task.isCompleted) 0.65f else 1.0f
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                if (selectedTab == DeskTab.TASKS) {
+                    if (tasks.isEmpty()) {
+                        item(key = "empty_tasks") {
+                            DotMatrixCard {
+                                Text("NO TASKS", style = DotMatrixType.SectionTitle)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Tap + below to create up to 6 tasks synced directly to the DeskBot OLED.",
+                                    style = DotMatrixType.BodySans
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(tasks, key = { _, t -> "task_${t.id}" }) { idx, task ->
+                            val onDevice = idx < 6
+                            DotMatrixCard(
+                                modifier = Modifier.clickable {
+                                    editingTask = task
+                                    showTaskSheet = true
+                                },
+                                contentAlpha = if (task.isCompleted) 0.65f else 1.0f
                             ) {
                                 Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val checkboxBgColor by animateColorAsState(
-                                        targetValue = if (task.isCompleted) DotMatrixColors.Ok else DotMatrixColors.Raised,
-                                        animationSpec = tween(durationMillis = 200),
-                                        label = "checkboxBg"
-                                    )
-                                    Checkbox(
-                                        checked = task.isCompleted,
-                                        onCheckedChange = { checked -> onToggleTask(task, checked) },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = checkboxBgColor,
-                                            checkmarkColor = DotMatrixColors.OnAccent,
-                                            uncheckedColor = DotMatrixColors.HairlineStrong
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        val checkboxBgColor by animateColorAsState(
+                                            targetValue = if (task.isCompleted) DotMatrixColors.Ok else DotMatrixColors.Raised,
+                                            animationSpec = tween(durationMillis = 200),
+                                            label = "checkboxBg"
                                         )
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = task.title,
-                                            style = DotMatrixType.RowTitle,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = task.category,
-                                                style = DotMatrixType.RowMeta
+                                        Checkbox(
+                                            checked = task.isCompleted,
+                                            onCheckedChange = { checked -> onToggleTask(task, checked) },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = checkboxBgColor,
+                                                checkmarkColor = DotMatrixColors.OnAccent,
+                                                uncheckedColor = DotMatrixColors.HairlineStrong
                                             )
-                                            if (onDevice) {
-                                                Text(
-                                                    text = "· ON DESKBOT",
-                                                    style = DotMatrixType.ChipLabel.copy(
-                                                        fontSize = 9.sp,
-                                                        color = DotMatrixColors.Accent
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = task.title,
+                                                style = DotMatrixType.RowTitle,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(text = task.category, style = DotMatrixType.RowMeta)
+                                                if (onDevice) {
+                                                    Text(
+                                                        text = "· ON DESKBOT",
+                                                        style = DotMatrixType.ChipLabel.copy(
+                                                            fontSize = 9.sp,
+                                                            color = DotMatrixColors.Accent
+                                                        )
                                                     )
-                                                )
+                                                }
                                             }
                                         }
                                     }
-                                }
 
-                                IconButton(
-                                    onClick = { onDeleteTask(task) },
-                                    modifier = Modifier.size(32.dp)
+                                    IconButton(
+                                        onClick = { onDeleteTask(task) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Delete Task",
+                                            tint = DotMatrixColors.Bad.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if (timetableEvents.isEmpty()) {
+                        item(key = "empty_timetable") {
+                            DotMatrixCard {
+                                Text("NO TIMETABLE EVENTS", style = DotMatrixType.SectionTitle)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Tap + below to schedule up to 10 daily or weekday events on your DeskBot.",
+                                    style = DotMatrixType.BodySans
+                                )
+                            }
+                        }
+                    } else {
+                        val enabledIdsOnDevice = timetableEvents.filter { it.isEnabled }.take(10).map { it.id }.toSet()
+                        items(timetableEvents, key = { ev -> "ev_${ev.id}" }) { ev ->
+                            val onDevice = ev.isEnabled && ev.id in enabledIdsOnDevice
+                            DotMatrixCard(
+                                modifier = Modifier.clickable {
+                                    editingEvent = ev
+                                    showTimetableSheet = true
+                                },
+                                contentAlpha = if (ev.isEnabled) 1.0f else 0.65f
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Delete Task",
-                                        tint = DotMatrixColors.Bad.copy(alpha = 0.75f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Switch(
+                                            checked = ev.isEnabled,
+                                            onCheckedChange = { checked -> onToggleTimetableEvent(ev, checked) },
+                                            colors = SwitchDefaults.colors(
+                                                checkedThumbColor = DotMatrixColors.OnAccent,
+                                                checkedTrackColor = DotMatrixColors.Accent,
+                                                uncheckedThumbColor = DotMatrixColors.TextSecondary,
+                                                uncheckedTrackColor = DotMatrixColors.Raised
+                                            )
+                                        )
+
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = ev.title,
+                                                style = DotMatrixType.RowTitle,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${ev.dayLabel} · ${ev.formattedTime}",
+                                                    style = DotMatrixType.RowMeta
+                                                )
+                                                if (onDevice) {
+                                                    Text(
+                                                        text = "· ON DESKBOT",
+                                                        style = DotMatrixType.ChipLabel.copy(
+                                                            fontSize = 9.sp,
+                                                            color = DotMatrixColors.Accent
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = { onDeleteTimetableEvent(ev) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Delete,
+                                            contentDescription = "Delete Event",
+                                            tint = DotMatrixColors.Bad.copy(alpha = 0.75f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            } else {
-                if (timetableEvents.isEmpty()) {
-                    DotMatrixCard {
-                        Text("NO TIMETABLE EVENTS", style = DotMatrixType.SectionTitle)
-                        Spacer(modifier = Modifier.height(6.dp))
+
+                // Ghost slots up to cap (6 tasks / 10 timetable)
+                val remainingSlots = if (selectedTab == DeskTab.TASKS) {
+                    (6 - tasks.size).coerceAtLeast(0).coerceAtMost(2)
+                } else {
+                    (10 - timetableEvents.size).coerceAtLeast(0).coerceAtMost(2)
+                }
+                items(remainingSlots, key = { i -> "ghost_${selectedTab}_$i" }) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(DotMatrixSpacing.CardRadius))
+                            .border(1.dp, DotMatrixColors.Hairline, RoundedCornerShape(DotMatrixSpacing.CardRadius))
+                            .padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
                         Text(
-                            text = "Tap + ADD below to schedule up to 10 daily or weekday events on your DeskBot.",
-                            style = DotMatrixType.BodySans
+                            text = if (selectedTab == DeskTab.TASKS) "EMPTY OLED TASK SLOT" else "EMPTY TIMETABLE SLOT",
+                            style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.TextInactive)
                         )
                     }
-                } else {
-                    var enabledIdx = 0
-                    timetableEvents.forEach { ev ->
-                        val onDevice = ev.isEnabled && enabledIdx < 10
-                        if (ev.isEnabled) enabledIdx++
-
-                        DotMatrixCard(
-                            modifier = Modifier.clickable {
-                                editingEvent = ev
-                                showTimetableSheet = true
-                            },
-                            contentAlpha = if (ev.isEnabled) 1.0f else 0.65f
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Switch(
-                                        checked = ev.isEnabled,
-                                        onCheckedChange = { checked -> onToggleTimetableEvent(ev, checked) },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = DotMatrixColors.OnAccent,
-                                            checkedTrackColor = DotMatrixColors.Accent,
-                                            uncheckedThumbColor = DotMatrixColors.TextSecondary,
-                                            uncheckedTrackColor = DotMatrixColors.Raised
-                                        )
-                                    )
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = ev.title,
-                                            style = DotMatrixType.RowTitle,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "${ev.dayLabel} · ${ev.formattedTime}",
-                                                style = DotMatrixType.RowMeta
-                                            )
-                                            if (onDevice) {
-                                                Text(
-                                                    text = "· ON DESKBOT",
-                                                    style = DotMatrixType.ChipLabel.copy(
-                                                        fontSize = 9.sp,
-                                                        color = DotMatrixColors.Accent
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                IconButton(
-                                    onClick = { onDeleteTimetableEvent(ev) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Delete Event",
-                                        tint = DotMatrixColors.Bad.copy(alpha = 0.75f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
-            }
-
-            // Ghost slots up to cap (6 tasks / 10 timetable)
-            val remainingSlots = if (selectedTab == DeskTab.TASKS) {
-                (6 - tasks.size).coerceAtLeast(0).coerceAtMost(2)
-            } else {
-                (10 - timetableEvents.size).coerceAtLeast(0).coerceAtMost(2)
-            }
-            repeat(remainingSlots) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .clip(RoundedCornerShape(DotMatrixSpacing.CardRadius))
-                        .border(1.dp, DotMatrixColors.Hairline, RoundedCornerShape(DotMatrixSpacing.CardRadius))
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Text(
-                        text = if (selectedTab == DeskTab.TASKS) "EMPTY OLED TASK SLOT" else "EMPTY TIMETABLE SLOT",
-                        style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.TextInactive)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(88.dp))
             }
         }
 

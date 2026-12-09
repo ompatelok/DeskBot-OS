@@ -683,10 +683,7 @@ fun MainAppContainer(
                             topAppsSlot = {
                                 TopThreeAppsDotMatrixCard(database = database)
                             },
-                            onQuickWaterLog = {
-                                mqttManager.recordWaterIntake(fromHardware = false)
-                                Toast.makeText(context, "Hydration logged!", Toast.LENGTH_SHORT).show()
-                            },
+                            onNavigateToReport = { currentScreen = NavScreen.REPORT },
                             onOpenSettings = { showSettingsSheet = true },
                             onRefreshConnection = {
                                 mqttManager.forceReconnect()

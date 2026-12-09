@@ -383,7 +383,7 @@ fun OverlayBreathingContent(
         }
     }
 
-    val breathScale = remember { Animatable(0.30f) }
+    val breathScale = remember { Animatable(0.58f) }
     LaunchedEffect(tickState.phase, selectedPattern) {
         val durMs = (tickState.phaseDurationSec * 1000).coerceAtLeast(300)
         when (tickState.phase) {
@@ -392,9 +392,9 @@ fun OverlayBreathingContent(
             BreathingPhase.HOLD ->
                 breathScale.snapTo(1.0f)
             BreathingPhase.EXHALE ->
-                breathScale.animateTo(0.30f, tween(durMs, easing = FastOutSlowInEasing))
+                breathScale.animateTo(0.58f, tween(durMs, easing = FastOutSlowInEasing))
             BreathingPhase.REST ->
-                breathScale.snapTo(0.30f)
+                breathScale.snapTo(0.58f)
         }
     }
 
@@ -529,7 +529,7 @@ fun OverlayBreathingContent(
                         topLeft = Offset(ringInset, ringInset)
                     )
 
-                    val currentRadius = (maxRadius * breathScale.value).coerceIn(28f, maxRadius)
+                    val currentRadius = (maxRadius * breathScale.value).coerceIn(48f, maxRadius)
                     val phaseColor = when (tickState.phase) {
                         BreathingPhase.INHALE -> DotMatrixColors.Accent
                         BreathingPhase.HOLD -> DotMatrixColors.Ok

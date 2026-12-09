@@ -386,6 +386,7 @@ fun SettingsBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.92f)
+                .navigationBarsPadding()
         ) {
             // 56dp Title Bar
             Row(

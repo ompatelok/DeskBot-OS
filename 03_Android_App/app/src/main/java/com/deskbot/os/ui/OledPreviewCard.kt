@@ -104,8 +104,8 @@ fun OledPreviewCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(DotMatrixSpacing.OledBezelRadius))
-            .background(DotMatrixColors.Raised)
-            .border(1.dp, DotMatrixColors.Hairline, RoundedCornerShape(DotMatrixSpacing.OledBezelRadius))
+            .background(DotMatrixColors.OledBezel)
+            .border(1.dp, DotMatrixColors.OledBorder, RoundedCornerShape(DotMatrixSpacing.OledBezelRadius))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -119,16 +119,21 @@ fun OledPreviewCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    DotLed(isOnline = isOnline, size = 6.dp)
+                    DotLed(
+                        isOnline = isOnline,
+                        size = 6.dp,
+                        onlineColor = DotMatrixColors.OledAccentFixed,
+                        offlineColor = DotMatrixColors.OledWarnFixed
+                    )
                     Text(
                         text = "SH1106 · 128x64",
-                        style = DotMatrixType.SectionTitle
+                        style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.OledLabelMuted)
                     )
                 }
                 Text(
                     text = if (isOnline) modeLabel else "$modeLabel · 40% DIM",
                     style = DotMatrixType.ChipLabel.copy(
-                        color = if (isOnline) DotMatrixColors.Accent else DotMatrixColors.Warn
+                        color = if (isOnline) DotMatrixColors.OledAccentFixed else DotMatrixColors.OledWarnFixed
                     )
                 )
             }
@@ -140,8 +145,8 @@ fun OledPreviewCard(
                 .fillMaxWidth()
                 .aspectRatio(2f)
                 .clip(RoundedCornerShape(8.dp))
-                .background(DotMatrixColors.Bg)
-                .border(1.dp, DotMatrixColors.HairlineStrong, RoundedCornerShape(8.dp))
+                .background(DotMatrixColors.OledScreenBg)
+                .border(1.dp, DotMatrixColors.OledBorder, RoundedCornerShape(8.dp))
                 .padding(4.dp)
         ) {
             val matrixAlpha = if (isOnline) 1.0f else 0.40f
@@ -214,7 +219,7 @@ fun OledPreviewCard(
                 }
 
                 val unlitColor = Color(0xFF0A0D12)
-                val litColor = DotMatrixColors.OledLit
+                val litColor = DotMatrixColors.OledLitFixed
 
                 for (y in 0 until rows) {
                     val py = y * cellSize + offset

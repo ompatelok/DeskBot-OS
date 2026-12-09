@@ -410,18 +410,16 @@ app/src/main/java/com/deskbot/os/
     â””â”€â”€ OnboardingAndSettings.kt        # 3-step privacy disclosure, OTA window trigger, pixel grid toggle
 ```
 
-### 5.1 Tactile Dot Matrix Visual Design System (`DotMatrixTheme.kt`)
-- **Color Palette:**
-  - Base Background: Pure Pitch Black (`#000000`).
-  - Surface Containers: Carbon Black (`#0B0D10`).
-  - Raised Elements & Bottom Sheets: Obsidian Slate (`#12151A`).
-  - Primary Accent: Electric Cyan (`#00F0FF`).
-  - Accent Container Tint: Deep Cyber Teal (`#0A3B40`).
-  - Hairline Borders: Subtle Graphite (`#23272E`) and Active Slate (`#3A404A`).
-  - Status Indicators: Success (`#A3E635`), Warning / Standalone (`#FBBF24`), Error / Penalty (`#F87171`).
-- **Typography:**
-  - Display & Telemetry: `FontFamily.Monospace` configured with `fontFeatureSettings = "tnum"` for fixed-width numerical alignment and uppercase hardware headers (+8% letter spacing).
-  - Body & Consent Copy: Clean `FontFamily.SansSerif` for effortless readability of privacy agreements and legal disclosures.
+### 5.1 Tactile Dot Matrix & Adaptive Theme System (`DotMatrixTheme.kt`)
+- **Dark & Light Theme Modes (`ThemeMode.DARK` / `ThemeMode.LIGHT`):**
+  - Persisted via `SettingsManager` DataStore (default `DARK`) and toggleable from `SettingsBottomSheet` (`APPEARANCE`).
+  - **Dark Palette:** Deep Slate (`#0A0D11`), Card (`#10151B`), Raised (`#151C24`), Electric Cyan (`#00F0FF`), Accent Tint (`#0A3B40`), Hairlines (`#1E2630` / `#2B3644`).
+  - **Light Palette:** Soft Slate (`#F4F6F9`), Card (`#FFFFFF`), Raised (`#EBEFF5`), High-Contrast Teal (`#007A8C`), Accent Tint (`#E0F4F7`), Hairlines (`#DCE2EA` / `#C2CBD6`).
+  - **Status Indicators:** Success (`#A3E635` / `#2E7D32`), Warning / Standalone (`#FBBF24` / `#B45309`), Error / Penalty (`#FF6B6B` / `#C62828`).
+  - **Fixed Hardware OLED:** `OledPreviewCard` always renders with a dark `#12151A` bezel, `#0A0D11` screen, and `#EAF6FF` lit pixels in both Dark and Light modes.
+- **Typography & Restraint:**
+  - `DotNumeral`, `DotWordmark`, `OledPreviewCard`, and hero segmented dot indicators are reserved for hardware previews, hero focus/score numerals, and brand accents.
+  - `TelemetryHero` & `TelemetryValue` use `FontFamily.Monospace` (`tnum`) for numerical alignment; `SectionTitle`, `ChipLabel`, `RowTitle`, `RowMeta`, and body copy use clean `FontFamily.SansSerif` for calm, uncluttered readability.
 - **Layout Geometry:**
   - Strict 4dp metric grid: 16dp outer screen margin, 16dp card padding, 12dp card gap, 24dp section spacing, 56dp list rows, 32dp tag chips, 52dp primary action buttons.
   - Zero elevation drop-shadows; tactile surface separation achieved entirely via 1dp hairlines and contrast steps.

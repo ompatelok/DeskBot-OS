@@ -372,33 +372,36 @@ fun BridgeScreen(
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Progressive Allowlist Mode Control: ONLY MY CHATS | ALL CHATS
-                DotMatrixSegmentedControl(
-                    options = listOf(
-                        AllowlistMode.ONLY_MY_CHATS to "ONLY MY CHATS",
-                        AllowlistMode.ALL_CHATS to "ALL CHATS"
-                    ),
-                    selected = bridgePrefs.allowlistMode,
-                    onSelect = { chosen ->
-                        if (chosen == AllowlistMode.ALL_CHATS && !bridgePrefs.allChatsConfirmed) {
-                            showAllChatsConfirmSheet = true
-                        } else {
-                            onSelectAllowlistMode(chosen)
+                    val warnColor = DotMatrixColors.Warn
+                    val accentTintColor = DotMatrixColors.AccentTint
+                    val accentColor = DotMatrixColors.Accent
+                    DotMatrixSegmentedControl(
+                        options = listOf(
+                            AllowlistMode.ONLY_MY_CHATS to "ONLY MY CHATS",
+                            AllowlistMode.ALL_CHATS to "ALL CHATS"
+                        ),
+                        selected = bridgePrefs.allowlistMode,
+                        onSelect = { chosen ->
+                            if (chosen == AllowlistMode.ALL_CHATS && !bridgePrefs.allChatsConfirmed) {
+                                showAllChatsConfirmSheet = true
+                            } else {
+                                onSelectAllowlistMode(chosen)
+                            }
+                        },
+                        activeContainerColorFor = { mode ->
+                            if (mode == AllowlistMode.ALL_CHATS) {
+                                warnColor.copy(alpha = 0.16f)
+                            } else {
+                                accentTintColor
+                            }
+                        },
+                        activeBorderColorFor = { mode ->
+                            if (mode == AllowlistMode.ALL_CHATS) warnColor else accentColor
+                        },
+                        activeTextColorFor = { mode ->
+                            if (mode == AllowlistMode.ALL_CHATS) warnColor else accentColor
                         }
-                    },
-                    activeContainerColorFor = { mode ->
-                        if (mode == AllowlistMode.ALL_CHATS) {
-                            DotMatrixColors.Warn.copy(alpha = 0.16f)
-                        } else {
-                            DotMatrixColors.AccentTint
-                        }
-                    },
-                    activeBorderColorFor = { mode ->
-                        if (mode == AllowlistMode.ALL_CHATS) DotMatrixColors.Warn else DotMatrixColors.Accent
-                    },
-                    activeTextColorFor = { mode ->
-                        if (mode == AllowlistMode.ALL_CHATS) DotMatrixColors.Warn else DotMatrixColors.Accent
-                    }
-                )
+                    )
 
                 // ALL CHATS Mode Body
                 if (bridgePrefs.allowlistMode == AllowlistMode.ALL_CHATS) {
@@ -1106,6 +1109,7 @@ private fun AllowedChatRow(
                 contentAlignment = Alignment.Center
             ) {
                 val eyeColor = if (rule.hidePreview) DotMatrixColors.Warn else DotMatrixColors.TextSecondary
+                val warnColor = DotMatrixColors.Warn
                 androidx.compose.foundation.Canvas(modifier = Modifier.size(16.dp)) {
                     val w = size.width
                     val h = size.height
@@ -1122,7 +1126,7 @@ private fun AllowedChatRow(
                     )
                     if (rule.hidePreview) {
                         drawLine(
-                            color = DotMatrixColors.Warn,
+                            color = warnColor,
                             start = androidx.compose.ui.geometry.Offset(w * 0.15f, h * 0.85f),
                             end = androidx.compose.ui.geometry.Offset(w * 0.85f, h * 0.15f),
                             strokeWidth = 1.6.dp.toPx()

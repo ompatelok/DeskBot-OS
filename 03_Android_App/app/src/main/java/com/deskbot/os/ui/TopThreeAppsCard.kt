@@ -359,17 +359,23 @@ fun TopThreeAppsDotMatrixCard(
                             )
                         }
 
-                        val filledSegments = ((totalMinutes.toFloat() / app.targetLimitMinutes.coerceAtLeast(1).toFloat()) * 20f)
-                            .toInt()
-                            .coerceIn(0, 20)
-                        DotSegmentedBar(
-                            filledCount = filledSegments,
-                            totalCount = 20,
-                            fillColor = rankColor,
+                        val usageProgress = (totalMinutes.toFloat() / app.targetLimitMinutes.coerceAtLeast(1).toFloat())
+                            .coerceIn(0f, 1f)
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(5.dp)
-                        )
+                                .clip(CircleShape)
+                                .background(DotMatrixColors.Hairline)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(usageProgress)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(rankColor)
+                            )
+                        }
                     }
                 }
             }

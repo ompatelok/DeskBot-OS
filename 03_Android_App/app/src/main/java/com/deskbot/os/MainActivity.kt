@@ -465,7 +465,7 @@ fun MainAppContainer(
     var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
     var forceRedoOnboarding by remember { mutableStateOf(false) }
 
-    DeskBotDotMatrixTheme {
+    DeskBotDotMatrixTheme(themeMode = reminderSettings.themeMode) {
         if (!bridgePrefs.onboardingCompleted || forceRedoOnboarding) {
             OnboardingFlowScreen(
                 connectionState = connectionState,
@@ -890,6 +890,8 @@ fun MainAppContainer(
                             },
                             showPixelGrid = showPixelGrid,
                             onTogglePixelGrid = { showPixelGrid = it },
+                            themeMode = reminderSettings.themeMode,
+                            onSelectThemeMode = { mode -> scope.launch { settingsManager.setThemeMode(mode) } },
                             aiDelaysState = aiDelaysState,
                             onApplyAiDelays = { slouch, drowsy, phone ->
                                 mqttManager.publishAiDelaysSet(slouch, drowsy, phone)

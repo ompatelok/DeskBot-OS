@@ -505,13 +505,17 @@ fun OverlayBreathingContent(
                 modifier = Modifier.size(192.dp),
                 contentAlignment = Alignment.Center
             ) {
+                val hairlineColor = DotMatrixColors.Hairline
+                val okColor = DotMatrixColors.Ok
+                val accentColor = DotMatrixColors.Accent
+                val textSecondaryColor = DotMatrixColors.TextSecondary
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val maxRadius = size.minDimension / 2.35f
                     val ringInset = 10f
 
                     drawArc(
-                        color = DotMatrixColors.Hairline,
+                        color = hairlineColor,
                         startAngle = -90f,
                         sweepAngle = 360f,
                         useCenter = false,
@@ -520,7 +524,7 @@ fun OverlayBreathingContent(
                         topLeft = Offset(ringInset, ringInset)
                     )
                     drawArc(
-                        color = if (tickState.isComplete) DotMatrixColors.Ok else DotMatrixColors.Accent,
+                        color = if (tickState.isComplete) okColor else accentColor,
                         startAngle = -90f,
                         sweepAngle = tickState.overallProgress * 360f,
                         useCenter = false,
@@ -531,10 +535,10 @@ fun OverlayBreathingContent(
 
                     val currentRadius = (maxRadius * breathScale.value).coerceIn(48f, maxRadius)
                     val phaseColor = when (tickState.phase) {
-                        BreathingPhase.INHALE -> DotMatrixColors.Accent
-                        BreathingPhase.HOLD -> DotMatrixColors.Ok
-                        BreathingPhase.EXHALE -> DotMatrixColors.Accent
-                        BreathingPhase.REST -> DotMatrixColors.TextSecondary
+                        BreathingPhase.INHALE -> accentColor
+                        BreathingPhase.HOLD -> okColor
+                        BreathingPhase.EXHALE -> accentColor
+                        BreathingPhase.REST -> textSecondaryColor
                     }
 
                     drawCircle(
@@ -555,7 +559,7 @@ fun OverlayBreathingContent(
                         val dotX = center.x + currentRadius * cos(angle).toFloat()
                         val dotY = center.y + currentRadius * sin(angle).toFloat()
                         drawCircle(
-                            color = if (i % 3 == 0) DotMatrixColors.Ok else DotMatrixColors.Accent,
+                            color = if (i % 3 == 0) okColor else accentColor,
                             radius = if (i % 3 == 0) 3.5f else 2f,
                             center = Offset(dotX, dotY)
                         )

@@ -202,26 +202,32 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("EYE / CARE", style = DotMatrixType.SectionTitle)
-                    Text("EDIT", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent, fontSize = 9.sp))
+                    Text("EDIT", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent, fontSize = 10.sp))
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                DotNumeral(
-                    text = "${reminderSettings.eyeIntervalMin}m",
-                    dotSize = 3.2.dp,
-                    dotGap = 1.dp,
-                    charGap = 3.dp,
-                    litColor = DotMatrixColors.Accent
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("20-20-20 CADENCE", style = DotMatrixType.RowMeta)
                 Spacer(modifier = Modifier.height(8.dp))
-                val eyeFilled = ((reminderSettings.eyeIntervalMin / 60f) * 10f).toInt().coerceIn(1, 10)
-                DotSegmentedBar(
-                    filledCount = eyeFilled,
-                    totalCount = 10,
-                    fillColor = DotMatrixColors.Accent,
-                    modifier = Modifier.fillMaxWidth().height(4.dp)
+                Text(
+                    text = "${reminderSettings.eyeIntervalMin}m",
+                    style = DotMatrixType.TelemetryValue.copy(color = DotMatrixColors.Accent)
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("20-20-20 cadence", style = DotMatrixType.RowMeta)
+                Spacer(modifier = Modifier.height(10.dp))
+                val eyeProgress = (reminderSettings.eyeIntervalMin / 60f).coerceIn(0.1f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(DotMatrixColors.Hairline)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(eyeProgress)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(DotMatrixColors.Accent)
+                    )
+                }
             }
 
             DotMatrixCard(
@@ -236,25 +242,32 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("HYDRATION", style = DotMatrixType.SectionTitle)
-                    Text("HW SYNC", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Ok, fontSize = 9.sp))
+                    Text("HW SYNC", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Ok, fontSize = 10.sp))
                 }
-                Spacer(modifier = Modifier.height(10.dp))
-                DotNumeral(
-                    text = "${hydrationStreak}d",
-                    dotSize = 3.2.dp,
-                    dotGap = 1.dp,
-                    charGap = 3.dp,
-                    litColor = DotMatrixColors.Ok
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("$waterCountToday / 8 TODAY", style = DotMatrixType.RowMeta)
                 Spacer(modifier = Modifier.height(8.dp))
-                DotSegmentedBar(
-                    filledCount = waterCountToday.coerceIn(0, 8),
-                    totalCount = 8,
-                    fillColor = DotMatrixColors.Ok,
-                    modifier = Modifier.fillMaxWidth().height(4.dp)
+                Text(
+                    text = "${hydrationStreak}d",
+                    style = DotMatrixType.TelemetryValue.copy(color = DotMatrixColors.Ok)
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("$waterCountToday / 8 today", style = DotMatrixType.RowMeta)
+                Spacer(modifier = Modifier.height(10.dp))
+                val waterProgress = (waterCountToday / 8f).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(DotMatrixColors.Hairline)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(waterProgress)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(DotMatrixColors.Ok)
+                    )
+                }
             }
         }
 

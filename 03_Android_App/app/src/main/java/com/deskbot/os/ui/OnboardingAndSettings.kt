@@ -22,6 +22,7 @@ import com.deskbot.os.DeviceHeartbeat
 import com.deskbot.os.data.AllowlistMode
 import com.deskbot.os.data.BridgePreferences
 import com.deskbot.os.data.ReminderSettings
+import com.deskbot.os.data.ThemeMode
 
 @Composable
 fun OnboardingFlowScreen(
@@ -358,6 +359,8 @@ fun SettingsBottomSheet(
     onTriggerOta: () -> Unit = {},
     showPixelGrid: Boolean = false,
     onTogglePixelGrid: (Boolean) -> Unit = {},
+    themeMode: ThemeMode = ThemeMode.DARK,
+    onSelectThemeMode: (ThemeMode) -> Unit = {},
     aiDelaysState: AiDelaysSnapshot = AiDelaysSnapshot(),
     onApplyAiDelays: (slouch: Int, drowsy: Int, phone: Int) -> Unit = { _, _, _ -> }
 ) {
@@ -416,6 +419,30 @@ fun SettingsBottomSheet(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // 0. APPEARANCE (DARK / LIGHT)
+                DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("APPEARANCE", style = DotMatrixType.SectionTitle)
+                        Text(
+                            text = if (themeMode == ThemeMode.DARK) "Dark" else "Light",
+                            style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.Accent)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    DotMatrixSegmentedControl(
+                        options = listOf(
+                            ThemeMode.DARK to "DARK",
+                            ThemeMode.LIGHT to "LIGHT"
+                        ),
+                        selected = themeMode,
+                        onSelect = onSelectThemeMode
+                    )
+                }
+
                 // 1. AI DETECTION (expanded first)
                 DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
                     Row(

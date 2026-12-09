@@ -25,19 +25,18 @@ import com.deskbot.os.data.PostureEntity
 import java.text.SimpleDateFormat
 import java.util.*
 
-private val SurfaceDark = Color(0xFF11141B)
-private val SurfaceDarkGradient = Color(0xFF0C0E14)
-private val BorderDark = Color(0xFF1B202A)
-private val TextPrimary = Color(0xFFEDEDEF)
-private val TextMuted = Color(0xFF676E7E)
-private val CyanAccent = Color(0xFF00F0FF)
-private val NeonGreen = Color(0xFFA3E635)
-
 @Composable
 fun PostureTrendsChart(
     logs: List<PostureEntity>,
     modifier: Modifier = Modifier
 ) {
+    val cardColor = DotMatrixColors.Card
+    val bgColor = DotMatrixColors.Bg
+    val raisedColor = DotMatrixColors.Raised
+    val borderColor = DotMatrixColors.Hairline
+    val textMuted = DotMatrixColors.TextSecondary
+    val accentColor = DotMatrixColors.Accent
+    val okColor = DotMatrixColors.Ok
     var selectedFilter by remember { mutableStateOf("TODAY") }
     val filters = listOf("TODAY", "WEEK", "MONTH")
     var selectedPointIndex by remember { mutableStateOf<Int?>(null) }
@@ -70,8 +69,8 @@ fun PostureTrendsChart(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Brush.verticalGradient(listOf(SurfaceDark, SurfaceDarkGradient)))
-            .border(1.dp, BorderDark, RoundedCornerShape(14.dp))
+            .background(cardColor)
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
             .padding(16.dp)
     ) {
         Column {
@@ -83,20 +82,16 @@ fun PostureTrendsChart(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "FOCUS METRICS // TIME-SERIES",
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = TextMuted,
-                        letterSpacing = 1.sp
+                        text = "FOCUS METRICS · TIME-SERIES",
+                        style = DotMatrixType.SectionTitle
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (meanScore != null) "$meanScore% MEAN SCORE" else "AWAITING SESSIONS // --%",
-                        fontSize = 15.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = if (meanScore != null) NeonGreen else TextMuted
+                        text = if (meanScore != null) "$meanScore% mean score" else "Awaiting sessions",
+                        style = DotMatrixType.RowTitle.copy(
+                            fontSize = 15.sp,
+                            color = if (meanScore != null) okColor else textMuted
+                        )
                     )
                 }
 
@@ -104,8 +99,8 @@ fun PostureTrendsChart(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF08090C))
-                        .border(1.dp, BorderDark, RoundedCornerShape(6.dp))
+                        .background(bgColor)
+                        .border(1.dp, borderColor, RoundedCornerShape(6.dp))
                         .padding(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
@@ -114,7 +109,7 @@ fun PostureTrendsChart(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(if (isSelected) NeonGreen.copy(alpha = 0.2f) else Color.Transparent)
+                                .background(if (isSelected) okColor.copy(alpha = 0.16f) else Color.Transparent)
                                 .clickable {
                                     selectedFilter = filter
                                     selectedPointIndex = null
@@ -124,10 +119,10 @@ fun PostureTrendsChart(
                         ) {
                             Text(
                                 text = filter,
-                                fontSize = 9.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isSelected) NeonGreen else TextMuted
+                                style = DotMatrixType.ChipLabel.copy(
+                                    fontSize = 9.sp,
+                                    color = if (isSelected) okColor else textMuted
+                                )
                             )
                         }
                     }
@@ -148,9 +143,9 @@ fun PostureTrendsChart(
                         .padding(bottom = 18.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("100", fontSize = 8.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
-                    Text("50", fontSize = 8.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
-                    Text("0", fontSize = 8.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
+                    Text("100", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = textMuted)
+                    Text("50", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = textMuted)
+                    Text("0", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = textMuted)
                 }
 
                 Canvas(
@@ -173,7 +168,7 @@ fun PostureTrendsChart(
                     val height = size.height
                     val progress = animProgress.value
 
-                    val gridColor = BorderDark.copy(alpha = 0.5f)
+                    val gridColor = borderColor.copy(alpha = 0.8f)
                     drawLine(gridColor, Offset(0f, 0f), Offset(width, 0f), 1.dp.toPx())
                     drawLine(gridColor, Offset(0f, height / 2f), Offset(width, height / 2f), 1.dp.toPx())
                     drawLine(gridColor, Offset(0f, height), Offset(width, height), 1.dp.toPx())
@@ -184,7 +179,7 @@ fun PostureTrendsChart(
                         val singleY = height - (chartData[0] / 100f * height * progress)
                         // Draw horizontal reference line
                         drawLine(
-                            color = NeonGreen.copy(alpha = 0.4f),
+                            color = okColor.copy(alpha = 0.4f),
                             start = Offset(0f, singleY),
                             end = Offset(width, singleY),
                             strokeWidth = 2.dp.toPx(),
@@ -192,7 +187,7 @@ fun PostureTrendsChart(
                         )
                         // Draw single prominent point
                         drawCircle(
-                            color = CyanAccent,
+                            color = accentColor,
                             radius = 5.dp.toPx(),
                             center = Offset(width / 2f, singleY)
                         )
@@ -226,7 +221,7 @@ fun PostureTrendsChart(
                     drawPath(
                         path = fillPath,
                         brush = Brush.verticalGradient(
-                            colors = listOf(NeonGreen.copy(alpha = 0.22f), Color.Transparent),
+                            colors = listOf(okColor.copy(alpha = 0.22f), Color.Transparent),
                             startY = 0f,
                             endY = height
                         )
@@ -234,20 +229,20 @@ fun PostureTrendsChart(
 
                     drawPath(
                         path = strokePath,
-                        color = NeonGreen.copy(alpha = 0.35f),
+                        color = okColor.copy(alpha = 0.35f),
                         style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
                     )
 
                     drawPath(
                         path = strokePath,
-                        color = NeonGreen,
+                        color = okColor,
                         style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
                     )
 
                     points.forEachIndexed { index, pt ->
                         val isSelected = selectedPointIndex == index
                         drawCircle(
-                            color = if (isSelected) CyanAccent else NeonGreen,
+                            color = if (isSelected) accentColor else okColor,
                             radius = if (isSelected) 4.5.dp.toPx() else 2.5.dp.toPx(),
                             center = pt
                         )
@@ -264,18 +259,13 @@ fun PostureTrendsChart(
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = "AWAITING TELEMETRY // REAL DATA ONLY",
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = CyanAccent.copy(alpha = 0.7f)
+                                text = "Awaiting live posture telemetry",
+                                style = DotMatrixType.RowTitle.copy(color = accentColor)
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = "Sit in front of DeskBot to record your live posture curve",
-                                fontSize = 8.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = TextMuted
+                                style = DotMatrixType.RowMeta
                             )
                         }
                     }
@@ -291,16 +281,13 @@ fun PostureTrendsChart(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF090B0E))
-                                .border(1.dp, CyanAccent, RoundedCornerShape(6.dp))
+                                .background(raisedColor)
+                                .border(1.dp, accentColor, RoundedCornerShape(6.dp))
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "[$logTime] ${entry.state} // ${entry.focusScore}%",
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                color = CyanAccent
+                                text = "[$logTime] ${entry.state} · ${entry.focusScore}%",
+                                style = DotMatrixType.ChipLabel.copy(color = accentColor)
                             )
                         }
                     }
@@ -313,9 +300,9 @@ fun PostureTrendsChart(
                     .padding(start = 24.dp, top = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(if (chartData.isNotEmpty()) "SESSION START" else "OFFLINE", fontSize = 8.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
-                Text("REAL TELEMETRY", fontSize = 8.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
-                Text("LATEST", fontSize = 8.sp, fontFamily = FontFamily.Monospace, color = TextMuted)
+                Text(if (chartData.isNotEmpty()) "SESSION START" else "OFFLINE", style = DotMatrixType.RowMeta.copy(fontSize = 10.sp))
+                Text("REAL TELEMETRY", style = DotMatrixType.RowMeta.copy(fontSize = 10.sp))
+                Text("LATEST", style = DotMatrixType.RowMeta.copy(fontSize = 10.sp))
             }
         }
     }

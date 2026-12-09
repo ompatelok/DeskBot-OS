@@ -10,15 +10,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +44,8 @@ fun HomeScreen(
     latencyMs: Long = -1L,
     showPixelGrid: Boolean = false,
     topAppsSlot: @Composable () -> Unit = {},
+    onQuickWaterLog: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     onRefreshConnection: () -> Unit,
     onNavigateToBridge: () -> Unit,
     onNavigateToDesk: () -> Unit,
@@ -56,9 +56,8 @@ fun HomeScreen(
 
     val postureStatusColor = when {
         !isOnline -> DotMatrixColors.OfflineTint
-        posture.contains("Good", ignoreCase = true) -> DotMatrixColors.Ok
-        posture.contains("Slouch", ignoreCase = true) ||
-            posture.contains("Phone", ignoreCase = true) -> DotMatrixColors.Warn
+        posture.contains("Good", ignoreCase = true) || posture.contains("Optimal", ignoreCase = true) -> DotMatrixColors.Ok
+        posture.contains("Slouch", ignoreCase = true) || posture.contains("Phone", ignoreCase = true) -> DotMatrixColors.Warn
         posture.contains("Drowsy", ignoreCase = true) -> DotMatrixColors.Bad
         else -> DotMatrixColors.Accent
     }
@@ -74,9 +73,9 @@ fun HomeScreen(
             .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(DotMatrixSpacing.CardGap)
     ) {
-        // 1. Posture & Focus Hero Card
+        // 1. Unified Posture & Focus Hero Card + Full-Bleed OLED Preview
         DotMatrixCard(
-            borderColor = if (isOnline) DotMatrixColors.Hairline else DotMatrixColors.Hairline,
+            borderColor = if (isOnline) DotMatrixColors.AccentBorder else DotMatrixColors.Hairline,
             contentAlpha = offlineAlpha
         ) {
             Row(
@@ -115,43 +114,56 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                Column {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DotNumeral(
                             text = if (isOnline) "$focusScore" else "--",
-                            style = DotMatrixType.TelemetryHero.copy(
-                                color = if (isOnline) DotMatrixColors.TextPrimary else DotMatrixColors.OfflineTint
-                            )
+                            dotSize = 6.dp,
+                            dotGap = 2.dp,
+                            charGap = 5.dp,
+                            litColor = if (isOnline) DotMatrixColors.TextPrimary else DotMatrixColors.OfflineTint
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "%",
-                            style = DotMatrixType.TelemetryValue.copy(
-                                color = DotMatrixColors.TextSecondary
-                            ),
-                            modifier = Modifier.padding(bottom = 8.dp)
+                            style = DotMatrixType.TelemetryValue.copy(color = DotMatrixColors.TextSecondary),
+                            modifier = Modifier.padding(bottom = 2.dp)
                         )
                     }
-                    Text(
-                        text = if (isOnline) posture.uppercase() else "ROBOT OFFLINE",
-                        style = DotMatrixType.ChipLabel.copy(color = postureStatusColor)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(DotMatrixColors.Raised)
+                            .border(1.dp, postureStatusColor.copy(alpha = 0.5f), CircleShape)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = if (isOnline) posture.uppercase() else "ROBOT OFFLINE",
+                            style = DotMatrixType.ChipLabel.copy(color = postureStatusColor)
+                        )
+                    }
                 }
 
-                // 10-dot focus matrix indicator
+                // 10-column color-coded focus history dot strip
                 val litDots = if (isOnline) ((focusScore + 5) / 10).coerceIn(0, 10) else 0
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     for (i in 0 until 10) {
+                        val dotColor = when {
+                            i >= litDots -> DotMatrixColors.Raised
+                            i >= 8 -> DotMatrixColors.Ok
+                            i >= 5 -> DotMatrixColors.Accent
+                            else -> DotMatrixColors.Warn
+                        }
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (i < litDots) postureStatusColor else DotMatrixColors.Raised
-                                )
+                                .background(dotColor)
                                 .border(
                                     1.dp,
-                                    if (i < litDots) postureStatusColor else DotMatrixColors.Hairline,
+                                    if (i < litDots) dotColor else DotMatrixColors.Hairline,
                                     CircleShape
                                 )
                         )
@@ -159,9 +171,8 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Authentic 128x64 OLED display preview showing live hardware face, focus & uncalibrated battery
             OledPreviewCard(
                 screen = OledPreviewScreen.STATUS,
                 isOnline = isOnline,
@@ -174,47 +185,80 @@ fun HomeScreen(
             )
         }
 
-        // 2. Two Compact Metric Tiles (Eye-Care Cadence & Hydration Streak)
+        // 2. Two Compact Metric Tiles (Eye-Care Cadence & Hydration Streak) with Progress Tracks + 1-Tap Action
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(DotMatrixSpacing.CardGap)
         ) {
             DotMatrixCard(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onOpenSettings() },
                 contentAlpha = offlineAlpha
             ) {
-                Text("EYE / CARE", style = DotMatrixType.SectionTitle)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("EYE / CARE", style = DotMatrixType.SectionTitle)
+                    Text("EDIT", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent, fontSize = 9.sp))
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                DotNumeral(
                     text = "${reminderSettings.eyeIntervalMin}m",
-                    style = DotMatrixType.TelemetryValue.copy(color = DotMatrixColors.Accent)
+                    dotSize = 3.2.dp,
+                    dotGap = 1.dp,
+                    charGap = 3.dp,
+                    litColor = DotMatrixColors.Accent
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "20-20-20 CADENCE",
-                    style = DotMatrixType.RowMeta
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("20-20-20 CADENCE", style = DotMatrixType.RowMeta)
+                Spacer(modifier = Modifier.height(8.dp))
+                val eyeFilled = ((reminderSettings.eyeIntervalMin / 60f) * 10f).toInt().coerceIn(1, 10)
+                DotSegmentedBar(
+                    filledCount = eyeFilled,
+                    totalCount = 10,
+                    fillColor = DotMatrixColors.Accent,
+                    modifier = Modifier.fillMaxWidth().height(4.dp)
                 )
             }
 
             DotMatrixCard(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onQuickWaterLog() },
                 contentAlpha = offlineAlpha
             ) {
-                Text("HYDRATION", style = DotMatrixType.SectionTitle)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "${hydrationStreak}d · ${waterCountToday}",
-                    style = DotMatrixType.TelemetryValue.copy(color = DotMatrixColors.Ok)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("HYDRATION", style = DotMatrixType.SectionTitle)
+                    Text("+ LOG", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Ok, fontSize = 9.sp))
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                DotNumeral(
+                    text = "${hydrationStreak}d",
+                    dotSize = 3.2.dp,
+                    dotGap = 1.dp,
+                    charGap = 3.dp,
+                    litColor = DotMatrixColors.Ok
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "STREAK · TODAY",
-                    style = DotMatrixType.RowMeta
+                Spacer(modifier = Modifier.height(6.dp))
+                Text("$waterCountToday / 8 TODAY", style = DotMatrixType.RowMeta)
+                Spacer(modifier = Modifier.height(8.dp))
+                DotSegmentedBar(
+                    filledCount = waterCountToday.coerceIn(0, 8),
+                    totalCount = 8,
+                    fillColor = DotMatrixColors.Ok,
+                    modifier = Modifier.fillMaxWidth().height(4.dp)
                 )
             }
         }
 
-        // 3. "Next up" Card (Next Timetable Slot + Top Pending Task)
+        // 3. "Next up" Card formatted as a 2dp Vertical Dot Timeline
         DotMatrixCard(
             modifier = Modifier.clickable { onNavigateToDesk() }
         ) {
@@ -234,67 +278,88 @@ fun HomeScreen(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = nextTimetable?.title ?: "No synced events",
-                        style = DotMatrixType.RowTitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (nextTimetable != null) {
-                            "${nextTimetable.dayLabel} · ${nextTimetable.formattedTime}"
-                        } else {
-                            "TIMETABLE EMPTY"
-                        },
-                        style = DotMatrixType.RowMeta
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(DotMatrixColors.Raised)
-                        .border(1.dp, DotMatrixColors.Hairline, CircleShape)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                // 2dp vertical dot timeline rail
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(top = 4.dp)
                 ) {
-                    Text(
-                        text = nextTimetable?.formattedTime ?: "--:--",
-                        style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent)
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(DotMatrixColors.Accent)
                     )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = DotMatrixColors.Hairline, thickness = 1.dp)
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = topPendingTask?.title ?: "All tasks complete",
-                        style = DotMatrixType.RowTitle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Box(
+                        modifier = Modifier
+                            .width(2.dp)
+                            .height(28.dp)
+                            .background(DotMatrixColors.HairlineStrong)
                     )
-                    Text(
-                        text = topPendingTask?.category ?: "QUEUE CLEAR",
-                        style = DotMatrixType.RowMeta
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (topPendingTask != null) DotMatrixColors.Warn else DotMatrixColors.HairlineStrong)
                     )
                 }
 
-                if (topPendingTask != null) {
-                    Text(
-                        text = "PENDING",
-                        style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Warn)
-                    )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = nextTimetable?.title ?: "No synced events",
+                                style = DotMatrixType.RowTitle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (nextTimetable != null) {
+                                    "${nextTimetable.dayLabel} · ${nextTimetable.formattedTime}"
+                                } else {
+                                    "TIMETABLE EMPTY"
+                                },
+                                style = DotMatrixType.RowMeta
+                            )
+                        }
+                        Text(
+                            text = nextTimetable?.formattedTime ?: "--:--",
+                            style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = topPendingTask?.title ?: "All tasks complete",
+                                style = DotMatrixType.RowTitle,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = topPendingTask?.category ?: "QUEUE CLEAR",
+                                style = DotMatrixType.RowMeta
+                            )
+                        }
+                        if (topPendingTask != null) {
+                            Text(
+                                text = "PENDING",
+                                style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Warn)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -353,34 +418,9 @@ fun HomeScreen(
                 }
 
                 Icon(
-                    imageVector = Icons.Default.KeyboardArrowRight,
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = "Open Bridge",
                     tint = DotMatrixColors.TextSecondary
-                )
-            }
-        }
-
-        // Transport & Latency Pill
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center
-        ) {
-            val latencyText = if (latencyMs > 0) "$latencyMs ms" else "--ms"
-            val pillColor = when {
-                transportLabel == "OFFLINE" -> DotMatrixColors.OfflineTint
-                latencyMs > 300 -> DotMatrixColors.Warn
-                else -> DotMatrixColors.Accent
-            }
-            Box(
-                modifier = Modifier
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
-                    .background(DotMatrixColors.Raised)
-                    .border(1.dp, DotMatrixColors.Hairline, androidx.compose.foundation.shape.RoundedCornerShape(50))
-                    .padding(horizontal = 14.dp, vertical = 5.dp)
-            ) {
-                Text(
-                    text = "$transportLabel · $latencyText",
-                    style = DotMatrixType.ChipLabel.copy(color = pillColor)
                 )
             }
         }

@@ -50,7 +50,8 @@ data class BridgePreferences(
     val allowWhatsAppPersonal: Boolean = true,
     val allowWhatsAppBusiness: Boolean = true,
     val forwardedTodayCount: Int = 0,
-    val onboardingCompleted: Boolean = false
+    val onboardingCompleted: Boolean = false,
+    val activeProfileId: String = "default"
 ) {
     fun isEffectivelyPaused(nowMs: Long = System.currentTimeMillis()): Boolean {
         return pausedUntilMs > nowMs
@@ -74,37 +75,69 @@ class ConsentManager(private val context: Context) {
         val KEY_FORWARDED_TODAY_COUNT = intPreferencesKey("forwarded_today_count")
         val KEY_FORWARDED_TODAY_DATE = stringPreferencesKey("forwarded_today_date")
         val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
+        val KEY_ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
     }
+
+    private fun consentKeyFor(profileId: String) =
+        if (profileId == "default") KEY_NOTIFICATION_CONSENT else booleanPreferencesKey("notif_consent_$profileId")
+
+    private fun allowlistModeKeyFor(profileId: String) =
+        if (profileId == "default") KEY_ALLOWLIST_MODE else stringPreferencesKey("allowlist_mode_$profileId")
+
+    private fun allChatsConfirmedKeyFor(profileId: String) =
+        if (profileId == "default") KEY_ALL_CHATS_CONFIRMED else booleanPreferencesKey("all_chats_confirmed_$profileId")
+
+    private fun bridgeEnabledKeyFor(profileId: String) =
+        if (profileId == "default") KEY_BRIDGE_ENABLED else booleanPreferencesKey("bridge_enabled_$profileId")
+
+    private fun hideMsgKeyFor(profileId: String) =
+        if (profileId == "default") KEY_GLOBAL_HIDE_MSG else booleanPreferencesKey("global_hide_msg_$profileId")
 
     private fun todayKey(): String {
         return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
     }
 
+    val activeProfileIdFlow: Flow<String> = context.dataStore.data.map { prefs ->
+        prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
+    }
+
     val isConsentGranted: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_NOTIFICATION_CONSENT] ?: false
+        val pid = prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
+        prefs[consentKeyFor(pid)] ?: false
     }
 
     val allowlistMode: Flow<AllowlistMode> = context.dataStore.data.map { prefs ->
-        AllowlistMode.fromString(prefs[KEY_ALLOWLIST_MODE])
+        val pid = prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
+        AllowlistMode.fromString(prefs[allowlistModeKeyFor(pid)])
     }
 
     val bridgePreferences: Flow<BridgePreferences> = context.dataStore.data.map { prefs ->
+        val pid = prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
         val today = todayKey()
         val storedDate = prefs[KEY_FORWARDED_TODAY_DATE]
         val count = if (storedDate == today) (prefs[KEY_FORWARDED_TODAY_COUNT] ?: 0) else 0
-        val consent = prefs[KEY_NOTIFICATION_CONSENT] ?: false
+        val consent = prefs[consentKeyFor(pid)] ?: false
         BridgePreferences(
             consentGranted = consent,
-            allowlistMode = AllowlistMode.fromString(prefs[KEY_ALLOWLIST_MODE]),
-            allChatsConfirmed = prefs[KEY_ALL_CHATS_CONFIRMED] ?: false,
-            bridgeEnabled = prefs[KEY_BRIDGE_ENABLED] ?: true,
+            allowlistMode = AllowlistMode.fromString(prefs[allowlistModeKeyFor(pid)]),
+            allChatsConfirmed = prefs[allChatsConfirmedKeyFor(pid)] ?: false,
+            bridgeEnabled = prefs[bridgeEnabledKeyFor(pid)] ?: true,
             pausedUntilMs = prefs[KEY_PAUSED_UNTIL_MS] ?: 0L,
-            globalHideMessageText = prefs[KEY_GLOBAL_HIDE_MSG] ?: false,
+            globalHideMessageText = prefs[hideMsgKeyFor(pid)] ?: false,
             allowWhatsAppPersonal = prefs[KEY_ALLOW_WA_PERSONAL] ?: true,
             allowWhatsAppBusiness = prefs[KEY_ALLOW_WA_BUSINESS] ?: true,
             forwardedTodayCount = count,
-            onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: consent
+            onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: (prefs[KEY_NOTIFICATION_CONSENT] ?: false),
+            activeProfileId = pid
         )
+    }
+
+    suspend fun getActiveProfileIdNow(): String = activeProfileIdFlow.first()
+
+    suspend fun setActiveProfileId(profileId: String) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_ACTIVE_PROFILE_ID] = profileId
+        }
     }
 
     suspend fun getBridgePreferencesNow(): BridgePreferences = bridgePreferences.first()
@@ -119,32 +152,37 @@ class ConsentManager(private val context: Context) {
 
     suspend fun recordConsentGranted() {
         context.dataStore.edit { prefs ->
-            prefs[KEY_NOTIFICATION_CONSENT] = true
+            val pid = prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
+            prefs[consentKeyFor(pid)] = true
         }
     }
 
     suspend fun revokeConsent() {
         context.dataStore.edit { prefs ->
-            prefs[KEY_NOTIFICATION_CONSENT] = false
+            val pid = prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
+            prefs[consentKeyFor(pid)] = false
         }
     }
 
     suspend fun setAllowlistMode(mode: AllowlistMode) {
         context.dataStore.edit { prefs ->
-            prefs[KEY_ALLOWLIST_MODE] = mode.name
+            val pid = prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
+            prefs[allowlistModeKeyFor(pid)] = mode.name
         }
     }
 
     suspend fun confirmAllChatsMode() {
         context.dataStore.edit { prefs ->
-            prefs[KEY_ALL_CHATS_CONFIRMED] = true
-            prefs[KEY_ALLOWLIST_MODE] = AllowlistMode.ALL_CHATS.name
+            val pid = prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
+            prefs[allChatsConfirmedKeyFor(pid)] = true
+            prefs[allowlistModeKeyFor(pid)] = AllowlistMode.ALL_CHATS.name
         }
     }
 
     suspend fun setBridgeEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
-            prefs[KEY_BRIDGE_ENABLED] = enabled
+            val pid = prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
+            prefs[bridgeEnabledKeyFor(pid)] = enabled
             if (enabled) prefs[KEY_PAUSED_UNTIL_MS] = 0L
         }
     }
@@ -157,7 +195,8 @@ class ConsentManager(private val context: Context) {
 
     suspend fun setGlobalHideMessageText(hide: Boolean) {
         context.dataStore.edit { prefs ->
-            prefs[KEY_GLOBAL_HIDE_MSG] = hide
+            val pid = prefs[KEY_ACTIVE_PROFILE_ID] ?: "default"
+            prefs[hideMsgKeyFor(pid)] = hide
         }
     }
 

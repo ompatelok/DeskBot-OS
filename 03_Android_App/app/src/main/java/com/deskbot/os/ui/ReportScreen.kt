@@ -1,7 +1,9 @@
 package com.deskbot.os.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -15,8 +17,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.deskbot.os.data.AppLimitBreakEvent
 import com.deskbot.os.data.DailySummaryEntity
 import com.deskbot.os.data.PostureEntity
@@ -24,9 +28,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class ReportTab {
-    TODAY,
-    SEVEN_DAYS
+enum class ReportTab(val label: String) {
+    TODAY("TODAY"),
+    SEVEN_DAYS("7D"),
+    THIRTY_DAYS("30D")
 }
 
 @Composable
@@ -40,6 +45,8 @@ fun ReportScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableStateOf(ReportTab.TODAY) }
+    var selectedHeatDay by remember { mutableStateOf<DailySummaryEntity?>(null) }
+    var expandTransport by remember { mutableStateOf(false) }
 
     val startOfDayMs = remember {
         val cal = java.util.Calendar.getInstance().apply {
@@ -54,12 +61,20 @@ fun ReportScreen(
     val todayLogs = remember(historyLogs, startOfDayMs) {
         historyLogs.filter { it.timestamp >= startOfDayMs }
     }
+    val hasSampleData = remember(historyLogs, dailySummaries) {
+        historyLogs.any { it.isSample } || dailySummaries.any { it.isSample }
+    }
 
     val avgFocusToday = remember(todayLogs) {
         if (todayLogs.isEmpty()) 0 else todayLogs.map { it.focusScore }.average().toInt()
     }
+    val prevFocusAvg = remember(dailySummaries) {
+        dailySummaries.firstOrNull()?.avgFocusScore ?: avgFocusToday
+    }
+    val focusDelta = avgFocusToday - prevFocusAvg
+
     val goodCountToday = remember(todayLogs) {
-        todayLogs.count { it.state.contains("Good", ignoreCase = true) }
+        todayLogs.count { it.state.contains("Good", ignoreCase = true) || it.state.contains("Optimal", ignoreCase = true) }
     }
     val slouchCountToday = remember(todayLogs) {
         todayLogs.count { it.state.contains("Slouch", ignoreCase = true) }
@@ -67,7 +82,9 @@ fun ReportScreen(
     val phoneCountToday = remember(todayLogs) {
         todayLogs.count { it.state.contains("Phone", ignoreCase = true) }
     }
-    val goodRatioPct = if (todayLogs.isEmpty()) 0 else (goodCountToday * 100) / todayLogs.size
+    val drowsyCountToday = remember(todayLogs) {
+        todayLogs.count { it.state.contains("Drowsy", ignoreCase = true) }
+    }
 
     Column(
         modifier = modifier
@@ -77,141 +94,251 @@ fun ReportScreen(
             .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(DotMatrixSpacing.CardGap)
     ) {
-        DotMatrixSegmentedControl(
-            options = listOf(
-                ReportTab.TODAY to "TODAY",
-                ReportTab.SEVEN_DAYS to "7 DAYS"
-            ),
-            selected = selectedTab,
-            onSelect = { selectedTab = it }
-        )
+        // Flat underline TODAY | 7D | 30D tabs
+        Row(modifier = Modifier.fillMaxWidth()) {
+            ReportTab.entries.forEach { tab ->
+                val selected = selectedTab == tab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { selectedTab = tab }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = tab.label,
+                        style = DotMatrixType.ChipLabel.copy(
+                            color = if (selected) DotMatrixColors.Accent else DotMatrixColors.TextInactive
+                        )
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.65f)
+                            .height(2.dp)
+                            .background(if (selected) DotMatrixColors.Accent else DotMatrixColors.Hairline)
+                    )
+                }
+            }
+        }
 
         if (selectedTab == ReportTab.TODAY) {
-            // Summary Card
-            DotMatrixCard {
-                Text("POSTURE & FOCUS SUMMARY", style = DotMatrixType.SectionTitle)
-                Spacer(modifier = Modifier.height(10.dp))
+            // Hero Focus Score + Delta Chip + Sample Chip
+            DotMatrixCard(borderColor = DotMatrixColors.AccentBorder) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = if (todayLogs.isEmpty()) "--" else "$avgFocusToday%",
-                            style = DotMatrixType.TelemetryHero.copy(color = DotMatrixColors.Accent)
-                        )
-                        Text("AVG FOCUS", style = DotMatrixType.RowMeta)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "$goodRatioPct%",
-                            style = DotMatrixType.TelemetryValue.copy(color = DotMatrixColors.Ok)
-                        )
-                        Text("ALIGNED RATIO", style = DotMatrixType.RowMeta)
+                    Text("TODAY // FOCUS SUMMARY", style = DotMatrixType.SectionTitle)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (hasSampleData) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(DotMatrixColors.Raised)
+                                    .border(1.dp, DotMatrixColors.Warn.copy(alpha = 0.5f), CircleShape)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text("SAMPLE", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Warn, fontSize = 9.sp))
+                            }
+                        }
+                        val deltaText = if (focusDelta >= 0) "+$focusDelta%" else "$focusDelta%"
+                        val deltaColor = if (focusDelta >= 0) DotMatrixColors.Ok else DotMatrixColors.Warn
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(DotMatrixColors.Raised)
+                                .border(1.dp, deltaColor.copy(alpha = 0.5f), CircleShape)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(deltaText, style = DotMatrixType.ChipLabel.copy(color = deltaColor, fontSize = 9.sp))
+                        }
                     }
                 }
-            }
 
-            // Wellness Nudge Card
-            val nudgeText = when {
-                waterCountToday < 3 -> "Hydration is low today ($waterCountToday logged). Tap your DeskBot sensor after your next glass."
-                slouchCountToday > 5 -> "Frequent slouching detected ($slouchCountToday alerts). Raise your screen height slightly."
-                else -> "Steady posture and focus cadence today. Keep your 20-20-20 eye breaks consistent."
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DotNumeral(
+                            text = if (todayLogs.isEmpty()) "--" else "$avgFocusToday",
+                            dotSize = 6.5.dp,
+                            dotGap = 2.dp,
+                            charGap = 5.dp,
+                            litColor = DotMatrixColors.Accent
+                        )
+                        Text(
+                            text = "%",
+                            style = DotMatrixType.TelemetryValue.copy(color = DotMatrixColors.TextSecondary)
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("GOOD POSTURE", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Ok))
+                        Text("${todayLogs.size} SAMPLES", style = DotMatrixType.RowMeta)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Single 16dp stacked dot-segmented posture bar
+                val totalEvents = (goodCountToday + slouchCountToday + phoneCountToday + drowsyCountToday).coerceAtLeast(1)
+                val segCount = 24
+                val goodSegs = ((goodCountToday.toFloat() / totalEvents) * segCount).toInt()
+                val slouchSegs = ((slouchCountToday.toFloat() / totalEvents) * segCount).toInt()
+                val phoneSegs = ((phoneCountToday.toFloat() / totalEvents) * segCount).toInt()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (i in 0 until segCount) {
+                        val color = when {
+                            todayLogs.isEmpty() -> DotMatrixColors.Hairline
+                            i < goodSegs -> DotMatrixColors.Ok
+                            i < goodSegs + slouchSegs -> DotMatrixColors.Warn
+                            i < goodSegs + slouchSegs + phoneSegs -> DotMatrixColors.Accent
+                            else -> DotMatrixColors.Bad
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(10.dp)
+                                .clip(CircleShape)
+                                .background(color)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                ReportBreakdownRow("GOOD POSTURE", "$goodCountToday", DotMatrixColors.Ok)
+                ReportBreakdownRow("SLOUCHING", "$slouchCountToday", DotMatrixColors.Warn)
+                ReportBreakdownRow("PHONE DISTRACTION", "$phoneCountToday", DotMatrixColors.Accent)
+                ReportBreakdownRow("DROWSY", "$drowsyCountToday", DotMatrixColors.Bad)
             }
 
             DotMatrixCard {
-                Text("WELLNESS NUDGE", style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.Accent))
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(text = nudgeText, style = DotMatrixType.BodySans)
-            }
-
-            // Compact Breakdown Rows
-            DotMatrixCard {
-                Text("TODAY BREAKDOWN", style = DotMatrixType.SectionTitle)
+                Text("HYDRATION & WELLNESS", style = DotMatrixType.SectionTitle)
                 Spacer(modifier = Modifier.height(10.dp))
-                ReportBreakdownRow("GOOD POSTURE SAMPLES", "$goodCountToday", DotMatrixColors.Ok)
-                HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                ReportBreakdownRow("SLOUCH ALERTS", "$slouchCountToday", DotMatrixColors.Warn)
-                HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                ReportBreakdownRow("PHONE DISTRACTIONS", "$phoneCountToday", DotMatrixColors.Bad)
-                HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                ReportBreakdownRow("HYDRATION LOGGED", "$waterCountToday (${hydrationStreak}d streak)", DotMatrixColors.Accent)
+                ReportBreakdownRow("WATER ACKNOWLEDGED TODAY", "$waterCountToday glasses", DotMatrixColors.Ok)
+                ReportBreakdownRow("CURRENT HYDRATION STREAK", "$hydrationStreak days", DotMatrixColors.Accent)
+            }
+        } else if (selectedTab == ReportTab.SEVEN_DAYS) {
+            val recent7 = dailySummaries.take(7).reversed()
+            DotMatrixCard {
+                Text("7-DAY FOCUS SPARKLINE", style = DotMatrixType.SectionTitle)
+                Spacer(modifier = Modifier.height(14.dp))
+                if (recent7.isEmpty()) {
+                    Text("No 7-day summaries recorded yet.", style = DotMatrixType.RowMeta)
+                } else {
+                    // True 7-dot height sparkline
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        recent7.forEach { summary ->
+                            val litRows = ((summary.avgFocusScore / 100f) * 7f).toInt().coerceIn(1, 7)
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                for (row in 7 downTo 1) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (row <= litRows) DotMatrixColors.Accent else DotMatrixColors.Raised)
+                                            .border(1.dp, DotMatrixColors.Hairline, CircleShape)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(summary.dateStr.takeLast(5), style = DotMatrixType.RowMeta.copy(fontSize = 9.sp))
+                                Text("${summary.avgFocusScore}%", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent, fontSize = 9.sp))
+                            }
+                        }
+                    }
+                }
             }
         } else {
-            val sevenDays = dailySummaries.take(7)
-            val avg7Focus = if (sevenDays.isEmpty()) 0 else sevenDays.map { it.avgFocusScore }.average().toInt()
-            val total7Slouch = sevenDays.sumOf { it.slouchCount }
-
+            // 30D: 5x6 dot-matrix HeatStrip with tap tooltip & Collecting data state
+            val recent30 = dailySummaries.take(30).reversed()
             DotMatrixCard {
-                Text("7-DAY ROLLUP", style = DotMatrixType.SectionTitle)
-                Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = if (sevenDays.isEmpty()) "--" else "$avg7Focus%",
-                            style = DotMatrixType.TelemetryHero.copy(color = DotMatrixColors.Accent)
-                        )
-                        Text("7D AVG FOCUS", style = DotMatrixType.RowMeta)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "$total7Slouch",
-                            style = DotMatrixType.TelemetryValue.copy(color = DotMatrixColors.Warn)
-                        )
-                        Text("TOTAL SLOUCHES", style = DotMatrixType.RowMeta)
-                    }
+                    Text("30-DAY CONSISTENCY HEATSTRIP", style = DotMatrixType.SectionTitle)
+                    Text("${recent30.size}/30D", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent))
                 }
-            }
-
-            DotMatrixCard {
-                Text("DAILY BREAKDOWN", style = DotMatrixType.SectionTitle)
                 Spacer(modifier = Modifier.height(10.dp))
-                if (sevenDays.isEmpty()) {
-                    Text("No 7-day summaries recorded yet.", style = DotMatrixType.BodySans)
-                } else {
-                    sevenDays.forEachIndexed { idx, summary ->
-                        if (idx > 0) {
-                            HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
-                        }
-                        val label = summary.dateStr.ifBlank { "DAY ${idx + 1}" }
-                        val barDots = (summary.avgFocusScore / 20).coerceIn(0, 5)
+
+                if (recent30.size < 30) {
+                    Text(
+                        text = "Collecting data · ${recent30.size} of 30 days",
+                        style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.Warn)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                // 5 rows x 6 columns = 30-day matrix
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (r in 0 until 5) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(label.uppercase(), style = DotMatrixType.RowTitle)
-                                Text(
-                                    text = "SLOUCH ${summary.slouchCount} · WATER ${summary.waterCompliancePercent}%",
-                                    style = DotMatrixType.RowMeta
-                                )
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    for (d in 0 until 5) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(if (d < barDots) DotMatrixColors.Accent else DotMatrixColors.Raised)
-                                                .border(1.dp, DotMatrixColors.Hairline, CircleShape)
-                                        )
-                                    }
+                            for (c in 0 until 6) {
+                                val idx = r * 6 + c
+                                val day = recent30.getOrNull(idx)
+                                val cellColor = when {
+                                    day == null -> DotMatrixColors.Raised
+                                    day.avgFocusScore >= 90 -> DotMatrixColors.Ok
+                                    day.avgFocusScore >= 75 -> DotMatrixColors.Accent
+                                    else -> DotMatrixColors.Warn
                                 }
-                                Text(
-                                    text = "${summary.avgFocusScore}%",
-                                    style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Accent)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(cellColor.copy(alpha = if (day == null) 0.5f else 0.22f))
+                                        .border(
+                                            1.dp,
+                                            if (selectedHeatDay?.dateStr == day?.dateStr && day != null) DotMatrixColors.TextPrimary else cellColor.copy(alpha = 0.6f),
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable(enabled = day != null) { selectedHeatDay = day },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = day?.dateStr?.takeLast(2) ?: "--",
+                                        style = DotMatrixType.RowMeta.copy(
+                                            color = if (day == null) DotMatrixColors.TextInactive else cellColor,
+                                            fontSize = 10.sp
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
+                }
+
+                selectedHeatDay?.let { day ->
+                    Spacer(modifier = Modifier.height(12.dp))
+                    HorizontalDivider(color = DotMatrixColors.Hairline)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    ReportBreakdownRow(
+                        label = "${day.dateStr} · FOCUS ${day.avgFocusScore}%",
+                        value = "SLOUCH ${day.slouchCount}",
+                        valueColor = DotMatrixColors.Accent
+                    )
                 }
             }
         }
@@ -245,51 +372,29 @@ fun ReportScreen(
             }
         }
 
-        // Transport Latency Card
-        DotMatrixCard {
-            Text("TRANSPORT", style = DotMatrixType.SectionTitle)
-            Spacer(modifier = Modifier.height(8.dp))
+        // Collapsed Transport Diagnostic Row
+        DotMatrixCard(
+            modifier = Modifier.clickable { expandTransport = !expandTransport }
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = if (latencyMs > 0) "${latencyMs}ms" else "--ms",
-                        style = DotMatrixType.TelemetryValue.copy(
-                            color = when {
-                                latencyMs <= 0 -> DotMatrixColors.OfflineTint
-                                latencyMs > 300 -> DotMatrixColors.Warn
-                                else -> DotMatrixColors.Ok
-                            }
-                        )
+                Text("TRANSPORT DIAGNOSTICS", style = DotMatrixType.SectionTitle)
+                Text(
+                    text = if (latencyMs > 0) "${latencyMs}ms" else "OFFLINE",
+                    style = DotMatrixType.ChipLabel.copy(
+                        color = if (latencyMs > 0) DotMatrixColors.Ok else DotMatrixColors.OfflineTint
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text("AWS MQTT PUBLISH LATENCY", style = DotMatrixType.RowMeta)
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(DotMatrixColors.Raised)
-                        .border(1.dp, DotMatrixColors.Hairline, RoundedCornerShape(50))
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = when {
-                            latencyMs <= 0 -> "OFFLINE"
-                            latencyMs < 150 -> "FAST"
-                            latencyMs < 300 -> "GOOD"
-                            else -> "SLOW"
-                        },
-                        style = DotMatrixType.ChipLabel.copy(
-                            color = when {
-                                latencyMs <= 0 -> DotMatrixColors.OfflineTint
-                                latencyMs < 150 -> DotMatrixColors.Ok
-                                latencyMs < 300 -> DotMatrixColors.Accent
-                                else -> DotMatrixColors.Warn
-                            }
-                        )
+                )
+            }
+            AnimatedVisibility(visible = expandTransport) {
+                Column(modifier = Modifier.padding(top = 10.dp)) {
+                    ReportBreakdownRow(
+                        label = "AWS MQTT PUBLISH LATENCY",
+                        value = if (latencyMs > 0) "${latencyMs}ms" else "--ms",
+                        valueColor = if (latencyMs in 1..150) DotMatrixColors.Ok else DotMatrixColors.Warn
                     )
                 }
             }
@@ -318,7 +423,7 @@ fun ReportScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(DotMatrixSpacing.PrimaryButtonHeight),
-            shape = RoundedCornerShape(50),
+            shape = CircleShape,
             colors = ButtonDefaults.buttonColors(
                 containerColor = DotMatrixColors.Raised,
                 contentColor = DotMatrixColors.Accent
@@ -338,7 +443,7 @@ fun ReportScreen(
 private fun ReportBreakdownRow(
     label: String,
     value: String,
-    valueColor: androidx.compose.ui.graphics.Color
+    valueColor: Color
 ) {
     Row(
         modifier = Modifier

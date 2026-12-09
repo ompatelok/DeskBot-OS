@@ -65,59 +65,65 @@ fun DeskScreen(
     val tasksOnDeskBotCount = tasks.take(6).size
     val enabledEvents = timetableEvents.filter { it.isEnabled }
     val eventsOnDeskBotCount = enabledEvents.take(10).size
+    val scrollState = rememberScrollState()
+    val isScrolled = scrollState.value > 60
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(DotMatrixColors.Bg)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(DotMatrixSpacing.CardGap)
-        ) {
-            // Segmented TASKS | TIMETABLE control
-            DotMatrixSegmentedControl(
-                options = listOf(
-                    DeskTab.TASKS to "TASKS",
-                    DeskTab.TIMETABLE to "TIMETABLE"
-                ),
-                selected = selectedTab,
-                onSelect = { selectedTab = it }
-            )
-
-            // Sync status chip + count badge + clear action
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Flat underline TASKS | TIMETABLE tabs
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 4.dp)
+            ) {
+                listOf(DeskTab.TASKS to "TASKS", DeskTab.TIMETABLE to "TIMETABLE").forEach { (tab, label) ->
+                    val selected = selectedTab == tab
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedTab = tab }
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = label,
+                            style = DotMatrixType.ChipLabel.copy(
+                                color = if (selected) DotMatrixColors.Accent else DotMatrixColors.TextInactive
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.6f)
+                                .height(2.dp)
+                                .background(if (selected) DotMatrixColors.Accent else DotMatrixColors.Hairline)
+                        )
+                    }
+                }
+            }
+
+            // Combined ● SYNCED · count chip + CLEAR ALL
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DotMatrixChip(
-                        text = syncChipText,
-                        textColor = syncChipColor,
-                        borderColor = syncChipColor.copy(alpha = 0.4f),
-                        leadingDot = {
-                            DotLed(isOnline = isOnline, size = 6.dp, onlineColor = DotMatrixColors.Ok)
-                        }
-                    )
-
-                    DotMatrixChip(
-                        text = if (selectedTab == DeskTab.TASKS) {
-                            "$tasksOnDeskBotCount/6 on DeskBot"
-                        } else {
-                            "$eventsOnDeskBotCount/10 on DeskBot"
-                        },
-                        textColor = DotMatrixColors.Accent,
-                        backgroundColor = DotMatrixColors.AccentTint,
-                        borderColor = DotMatrixColors.Accent.copy(alpha = 0.5f)
-                    )
-                }
+                val activeCount = if (selectedTab == DeskTab.TASKS) "$tasksOnDeskBotCount/6" else "$eventsOnDeskBotCount/10"
+                val combinedText = if (isOnline && offlineQueueSize == 0) "SYNCED · $activeCount" else "OFFLINE · $activeCount"
+                DotMatrixChip(
+                    text = combinedText,
+                    textColor = syncChipColor,
+                    borderColor = syncChipColor.copy(alpha = 0.45f),
+                    leadingDot = {
+                        DotLed(isOnline = isOnline, size = 6.dp, onlineColor = DotMatrixColors.Ok)
+                    }
+                )
 
                 Text(
                     text = "CLEAR ALL",
@@ -128,16 +134,46 @@ fun DeskScreen(
                 )
             }
 
-            // Hardware-matched 128x64 OLED display preview for active mode
-            OledPreviewCard(
-                screen = if (selectedTab == DeskTab.TASKS) OledPreviewScreen.TASKS else OledPreviewScreen.TIMETABLE,
-                isOnline = isOnline,
-                tasks = tasks,
-                timetableEvents = timetableEvents,
-                batCalibrated = false,
-                batteryPct = -1,
-                showPixelGrid = showPixelGrid
-            )
+            // Sticky 96dp collapsed OLED preview when scrolled
+            if (isScrolled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(96.dp)
+                        .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 4.dp)
+                ) {
+                    OledPreviewCard(
+                        screen = if (selectedTab == DeskTab.TASKS) OledPreviewScreen.TASKS else OledPreviewScreen.TIMETABLE,
+                        isOnline = isOnline,
+                        tasks = tasks,
+                        timetableEvents = timetableEvents,
+                        batCalibrated = false,
+                        batteryPct = -1,
+                        showHeaderMeta = false,
+                        showPixelGrid = showPixelGrid
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(DotMatrixSpacing.CardGap)
+            ) {
+                if (!isScrolled) {
+                    OledPreviewCard(
+                        screen = if (selectedTab == DeskTab.TASKS) OledPreviewScreen.TASKS else OledPreviewScreen.TIMETABLE,
+                        isOnline = isOnline,
+                        tasks = tasks,
+                        timetableEvents = timetableEvents,
+                        batCalibrated = false,
+                        batteryPct = -1,
+                        showPixelGrid = showPixelGrid
+                    )
+                }
 
             if (selectedTab == DeskTab.TASKS) {
                 if (tasks.isEmpty()) {
@@ -315,13 +351,39 @@ fun DeskScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(76.dp))
+            // Ghost slots up to cap (6 tasks / 10 timetable)
+            val remainingSlots = if (selectedTab == DeskTab.TASKS) {
+                (6 - tasks.size).coerceAtLeast(0).coerceAtMost(2)
+            } else {
+                (10 - timetableEvents.size).coerceAtLeast(0).coerceAtMost(2)
+            }
+            repeat(remainingSlots) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(DotMatrixSpacing.CardRadius))
+                        .border(1.dp, DotMatrixColors.Hairline, RoundedCornerShape(DotMatrixSpacing.CardRadius))
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = if (selectedTab == DeskTab.TASKS) "EMPTY OLED TASK SLOT" else "EMPTY TIMETABLE SLOT",
+                        style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.TextInactive)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(88.dp))
+            }
         }
 
-        // Floating + ADD action above bottom nav bar
-        val tasksAtLimit = selectedTab == DeskTab.TASKS && tasks.size >= 6
-        Button(
+        // Bottom-right floating + FAB (FULL when capped)
+        val atLimit = (selectedTab == DeskTab.TASKS && tasks.size >= 6) ||
+            (selectedTab == DeskTab.TIMETABLE && timetableEvents.size >= 10)
+        FloatingActionButton(
             onClick = {
+                if (atLimit) return@FloatingActionButton
                 if (selectedTab == DeskTab.TASKS) {
                     editingTask = DeskTask(
                         title = "",
@@ -339,32 +401,18 @@ fun DeskScreen(
                     showTimetableSheet = true
                 }
             },
-            enabled = !tasksAtLimit,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = DotMatrixSpacing.ScreenMargin, vertical = 12.dp)
-                .height(DotMatrixSpacing.PrimaryButtonHeight),
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 16.dp),
             shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = DotMatrixColors.Accent,
-                contentColor = DotMatrixColors.OnAccent,
-                disabledContainerColor = DotMatrixColors.Raised,
-                disabledContentColor = DotMatrixColors.TextSecondary
-            )
+            containerColor = if (atLimit) DotMatrixColors.Raised else DotMatrixColors.Accent,
+            contentColor = if (atLimit) DotMatrixColors.TextSecondary else DotMatrixColors.OnAccent
         ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = when {
-                    tasksAtLimit -> "6/6 LIMIT REACHED"
-                    selectedTab == DeskTab.TASKS -> "ADD TASK"
-                    else -> "ADD EVENT"
-                },
-                style = DotMatrixType.ChipLabel.copy(
-                    color = if (tasksAtLimit) DotMatrixColors.TextSecondary else DotMatrixColors.OnAccent
-                )
-            )
+            if (atLimit) {
+                Text("FULL", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.TextSecondary))
+            } else {
+                Icon(Icons.Default.Add, contentDescription = "Add item")
+            }
         }
     }
 

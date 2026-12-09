@@ -1,13 +1,13 @@
-# DeskBot OS — Comprehensive Master Project Specification
+﻿# DeskBot OS â€” Comprehensive Master Project Specification
 
 ```
 ====================================================================================================
-PROJECT:        DeskBot OS — Smart Posture, Wellness & Tactile Notification Companion
-CANDIDATE:      Om Kasvala | B.Tech. ICT (Semester 8, Academic Year 2026–27)
+PROJECT:        DeskBot OS â€” Smart Posture, Wellness & Tactile Notification Companion
+CANDIDATE:      Om Kasvala | B.Tech. ICT (Semester 8, Academic Year 2026â€“27)
 INSTITUTION:    Marwadi University, Department of Information & Communication Technology
-COURSE CODE:    01CT3801 — Major Project
-DOCUMENT VER:   v4.6-Master (Hardened Sem 8 Release)
-DATE:           December 2, 2026
+COURSE CODE:    01CT3801 â€” Major Project
+DOCUMENT VER:   v4.7-Master (DeskBot OS v2.0 Release)
+DATE:           December 9, 2026
 ====================================================================================================
 ```
 
@@ -19,7 +19,7 @@ DATE:           December 2, 2026
 **DeskBot OS** is an intelligent, cyber-physical desktop health companion and notification bridge engineered to prevent musculoskeletal disorders (MSD), digital eye strain, and dehydration among desk-bound knowledge workers and students. 
 
 The system unifies:
-1. **An On-Desk Cyber-Physical Terminal** built on an ESP8266 microcontroller featuring a 1.3-inch SH1106 128×64 monochrome OLED display, a non-blocking PWM audio sequencer, capacitive touch feedback, and local flash memory (`LittleFS`).
+1. **An On-Desk Cyber-Physical Terminal** built on an ESP8266 microcontroller featuring a 1.3-inch SH1106 128Ã—64 monochrome OLED display, a non-blocking PWM audio sequencer, capacitive touch feedback, and local flash memory (`LittleFS`).
 2. **A Computer Vision AI Engine** executing locally on the workstation (Python, OpenCV, MediaPipe), processing live video frames to classify spinal ergonomics, slouching, neck deviation, and distraction states using a hybrid Machine Learning model backed by an analytical Spine Ratio safeguard.
 3. **An Android Companion Application (`03_Android_App`)** developed in Kotlin with Jetpack Compose, featuring a bespoke **Tactile Dot Matrix** user interface, a Play Store-compliant WhatsApp Notification Bridge, Room Database v9 telemetry persistence, and dual-way synchronization for daily tasks and academic timetables.
 4. **A Cost-Optimized Dual-Path Telemetry Fabric** combining low-overhead AWS IoT Core (MQTT over TLS 8883 / WebSockets SigV4) with zero-latency LAN UDP broadcast (Port 4210) for local offline operation.
@@ -48,22 +48,22 @@ The system unifies:
 - **Student Name:** Om Kasvala
 - **Degree Program:** Bachelor of Technology (B.Tech.) in Information & Communication Technology (ICT)
 - **Enrollment / Academic Term:** 8th Semester (Final Year Capstone Project)
-- **Subject Code & Title:** `01CT3801` — Project Phase II / Major Project
-- **Academic Year:** 2026–2027
+- **Subject Code & Title:** `01CT3801` â€” Project Phase II / Major Project
+- **Academic Year:** 2026â€“2027
 - **University:** Marwadi University, Rajkot, Gujarat, India
 
 #### Official Project Examination Milestones
 | Milestone Stage | Target Date Range | Critical Deliverables / Status |
 | :--- | :--- | :--- |
-| **Project Review 1** | November 25–28, 2026 | Architecture verification, working firmware v4.5, Tactile Dot Matrix Android app, Play Store compliance audit, live MQTT sync demonstration. |
-| **Project Review 2** | January 20–23, 2027 | Field testing ergonomics dataset, power profile & A0 ADC battery telemetry calibration, custom PCB schematic review, hardware enclosure finalization. |
+| **Project Review 1** | November 25â€“28, 2026 | Architecture verification, working firmware v4.5, Tactile Dot Matrix Android app, Play Store compliance audit, live MQTT sync demonstration. |
+| **Project Review 2** | January 20â€“23, 2027 | Field testing ergonomics dataset, power profile & A0 ADC battery telemetry calibration, custom PCB schematic review, hardware enclosure finalization. |
 | **Guide Final Approval** | January 29, 2027 | Complete project documentation sign-off, source code audit, test coverage verification (15/15 unit tests passing). |
 | **Final Report Draft Submission** | February 1, 2027 | Bound IEEE-compliant final capstone thesis submission to departmental library and internal evaluators. |
-| **Final Defense & Viva Voce** | February 10–13, 2027 | External viva examination, live physical system demonstration, technical defense before panel. |
+| **Final Defense & Viva Voce** | February 10â€“13, 2027 | External viva examination, live physical system demonstration, technical defense before panel. |
 
 ---
 
-## 2. Multi-Semester Evolution (Sem 6 → Sem 7 → Sem 8)
+## 2. Multi-Semester Evolution (Sem 6 â†’ Sem 7 â†’ Sem 8)
 
 The DeskBot system represents an evolutionary three-semester engineering lifecycle advancing from an early laboratory proof-of-concept into a hardened, cost-effective, production-ready IoT appliance.
 
@@ -104,7 +104,7 @@ The DeskBot system represents an evolutionary three-semester engineering lifecyc
 
 ### 2.1 Semester 6: Foundation & Core AI Prototyping
 - **Hardware Foundation:** Assembled initial breadboard architecture pairing the ESP8266 NodeMCU v3 with a 1.3" SH1106 I2C OLED display and piezo buzzer. Verified I2C bus speeds (400 kHz) and memory limits.
-- **Physical Enclosure v1:** Modeled and 3D-printed a custom desktop enclosure using PLA with a 60° elevated display plane to optimize line-of-sight viewing during seated desk work.
+- **Physical Enclosure v1:** Modeled and 3D-printed a custom desktop enclosure using PLA with a 60Â° elevated display plane to optimize line-of-sight viewing during seated desk work.
 - **AI Ergonomics Engine:**
   - Built an OpenCV and MediaPipe Pose pipeline capturing 33 3D skeletal landmarks at 30 FPS.
   - Curated a benchmark dataset consisting of **38,000 labeled image samples** across five distinct postures: `GOOD_POSTURE`, `SLOUCHING`, `FORWARD_HEAD`, `AWAY`, and `PHONE_DISTRACTION`.
@@ -127,13 +127,13 @@ The DeskBot system represents an evolutionary three-semester engineering lifecyc
   - **Power & Battery Safeguard:** Configured Wi-Fi modem-sleep mode (`WIFI_MODEM_SLEEP`) and 90-second screen dimming. Protected the ADC analog pin (`BATTERY_ADC_ENABLED = false`) to prevent unstable readings until resistor-divider calibration is completed.
 - **Android Companion App Rebuild (Room DB v9 + Tactile Dot Matrix UI):**
   - **Visual System:** Custom `DotMatrixTheme` featuring a pure `#000000` pitch canvas, `#0B0D10` surface cards, `#00F0FF` electric cyan accents, 1dp hairlines (`#23272E`), and tabular monospace typography (`FontFamily.Monospace` with `fontFeatureSettings = "tnum"`).
-  - **128×64 Pixel-Exact OLED Preview:** Custom Canvas component (`OledPreviewCard.kt`) faithfully rendering a 128×64 dot matrix using 5×7 pixel glyphs and 1px gaps, displaying custom nicknames, message word-wrapping (2 lines × 20 characters), and non-ASCII character warnings.
+  - **128Ã—64 Pixel-Exact OLED Preview:** Custom Canvas component (`OledPreviewCard.kt`) faithfully rendering a 128Ã—64 dot matrix using 5Ã—7 pixel glyphs and 1px gaps, displaying custom nicknames, message word-wrapping (2 lines Ã— 20 characters), and non-ASCII character warnings.
   - **Play Store-Compliant WhatsApp Bridge:** Strict adherence to Android user privacy policies:
     * Zero `READ_CONTACTS` runtime permissions requested.
     * Prominent in-app consent disclosure before opening `BIND_NOTIFICATION_LISTENER_SERVICE` settings.
     * Anti-backlog `liveMode` gating: samples an active notification baseline on connect and silently ignores any notifications timestamped before connection time.
     * Deduplication window (4000 ms) and max-age check (90 s) ensuring zero stale notifications reach the hardware.
-    * Progressive allowlist mode (`ONLY MY CHATS` vs `ALL CHATS`) with a confirmation bottom sheet, persistent muted state, and 1–15 character custom ASCII nicknames.
+    * Progressive allowlist mode (`ONLY MY CHATS` vs `ALL CHATS`) with a confirmation bottom sheet, persistent muted state, and 1â€“15 character custom ASCII nicknames.
   - **Phone-Managed Tasks & Timetable:** Room v9 database storing up to 6 tasks and 10 timetable entries, syncing seamlessly with firmware LittleFS storage via `deskbot/tasks/sync` and `deskbot/timetable/sync` with full `{"clear": true}` reset support.
 
 ---
@@ -158,10 +158,10 @@ The DeskBot system represents an evolutionary three-semester engineering lifecyc
 
 ### 3.1 Electrical Characteristics & Power Domains
 1. **Microcontroller:** Espressif ESP8266EX operating at 80 MHz (scalable to 160 MHz for intensive crypto routines).
-2. **I2C Bus:** Operating at 400 kHz Fast-Mode. 4.7 kΩ pull-up resistors to 3.3V on SDA (GPIO4) and SCL (GPIO5).
+2. **I2C Bus:** Operating at 400 kHz Fast-Mode. 4.7 kÎ© pull-up resistors to 3.3V on SDA (GPIO4) and SCL (GPIO5).
 3. **Piezo Buzzer Subsystem:** Driven via an NPN transistor switch connected to GPIO12 (D6). Firmware enforces `BUZZER_IDLE_LEVEL HIGH` to suppress quiescent current draw and eliminate speaker pop on startup.
 4. **Capacitive Touch Subsystem:** TTP223 module mounted inside top lid, configured in momentary active-high mode. Debounced in firmware across a 30 ms software sliding window.
-5. **Battery Telemetry Subsystem (A0):** Connected to a precision 100 kΩ / 220 kΩ voltage divider scaling 4.20V down to 0.94V. Firmware maintains `BATTERY_ADC_ENABLED = false` to prevent erroneous reporting until physical calibration.
+5. **Battery Telemetry Subsystem (A0):** Connected to a precision 100 kÎ© / 220 kÎ© voltage divider scaling 4.20V down to 0.94V. Firmware maintains `BATTERY_ADC_ENABLED = false` to prevent erroneous reporting until physical calibration.
 
 ---
 
@@ -190,7 +190,7 @@ All communication between the Android Companion App, the Python AI Engine, and t
 
 ### 4.1 Live Posture Telemetry
 - **Topic:** `deskbot/posture/live`
-- **Direction:** Python AI Engine / Android App → ESP8266 Firmware
+- **Direction:** Python AI Engine / Android App â†’ ESP8266 Firmware
 - **QoS:** 0 | **Retain:** `false`
 - **Payload Schema:**
 ```json
@@ -205,7 +205,7 @@ All communication between the Android Companion App, the Python AI Engine, and t
 
 ### 4.2 Live Notification Stream
 - **Topic:** `deskbot/notifications/stream`
-- **Direction:** Android App → ESP8266 Firmware
+- **Direction:** Android App â†’ ESP8266 Firmware
 - **QoS:** 0 | **Retain:** `false` (Strict zero-backlog guarantee)
 - **Payload Schema:**
 ```json
@@ -218,13 +218,13 @@ All communication between the Android Companion App, the Python AI Engine, and t
 ```
 - **Validation Rules:**
   - `source`: String, max 11 ASCII characters (e.g., `"WhatsApp"` or `"WhatsAppBiz"`).
-  - `sender`: String, 1–15 ASCII characters (enforced by `AsciiSanitizer`). Non-ASCII characters replaced with `?` or overridden with custom user nicknames.
+  - `sender`: String, 1â€“15 ASCII characters (enforced by `AsciiSanitizer`). Non-ASCII characters replaced with `?` or overridden with custom user nicknames.
   - `msg`: String, max 38 ASCII characters. Longer messages are truncated with `...`. When masked by privacy settings, payload defaults to `"New message"`.
   - `ts`: Long integer representing POSIX epoch timestamp in seconds. The firmware discards packets older than 90 seconds.
 
 ### 4.3 Task Board Synchronization
 - **Topic:** `deskbot/tasks/sync`
-- **Direction:** Android App → ESP8266 Firmware
+- **Direction:** Android App â†’ ESP8266 Firmware
 - **QoS:** 1 | **Retain:** `true`
 - **Normal Payload Schema (Max 6 tasks):**
 ```json
@@ -257,7 +257,7 @@ All communication between the Android Companion App, the Python AI Engine, and t
 
 ### 4.4 Timetable Schedule Synchronization
 - **Topic:** `deskbot/timetable/sync`
-- **Direction:** Android App → ESP8266 Firmware
+- **Direction:** Android App â†’ ESP8266 Firmware
 - **QoS:** 1 | **Retain:** `true`
 - **Normal Payload Schema (Max 10 events):**
 ```json
@@ -295,7 +295,7 @@ All communication between the Android Companion App, the Python AI Engine, and t
 
 ### 4.5 Device Diagnostic State Heartbeat
 - **Topic:** `deskbot/device/state`
-- **Direction:** ESP8266 Firmware → Android App
+- **Direction:** ESP8266 Firmware â†’ Android App
 - **QoS:** 0 | **Retain:** `false` (Published periodically every 300 seconds)
 - **Payload Schema:**
 ```json
@@ -313,7 +313,7 @@ All communication between the Android Companion App, the Python AI Engine, and t
 
 ### 4.6 Touch Hydration Acknowledgment
 - **Topic:** `deskbot/device/water_ack`
-- **Direction:** ESP8266 Firmware → Android App
+- **Direction:** ESP8266 Firmware â†’ Android App
 - **QoS:** 1 | **Retain:** `false`
 - **Payload Schema:**
 ```json
@@ -328,7 +328,7 @@ All communication between the Android Companion App, the Python AI Engine, and t
 
 ### 4.7 Hardware Telemetry Alerts
 - **Topic:** `deskbot/device/events`
-- **Direction:** ESP8266 Firmware → Android App
+- **Direction:** ESP8266 Firmware â†’ Android App
 - **QoS:** 1 | **Retain:** `false`
 - **Payload Schema:**
 ```json
@@ -342,7 +342,7 @@ All communication between the Android Companion App, the Python AI Engine, and t
 
 ### 4.8 Remote Device Commands
 - **Topic:** `deskbot/device/cmd`
-- **Direction:** Android App → ESP8266 Firmware
+- **Direction:** Android App â†’ ESP8266 Firmware
 - **QoS:** 1 | **Retain:** `false`
 - **Payload Schema:**
 ```json
@@ -354,7 +354,7 @@ All communication between the Android Companion App, the Python AI Engine, and t
 
 ### 4.9 Do-Not-Disturb Configuration
 - **Topic:** `deskbot/settings/dnd`
-- **Direction:** Android App → ESP8266 Firmware
+- **Direction:** Android App â†’ ESP8266 Firmware
 - **QoS:** 1 | **Retain:** `true`
 - **Payload Schema:**
 ```json
@@ -365,7 +365,7 @@ All communication between the Android Companion App, the Python AI Engine, and t
 
 ### 4.10 Break Cadence Configuration
 - **Topic:** `deskbot/settings/intervals`
-- **Direction:** Android App → ESP8266 Firmware
+- **Direction:** Android App â†’ ESP8266 Firmware
 - **QoS:** 1 | **Retain:** `true`
 - **Payload Schema:**
 ```json
@@ -384,30 +384,30 @@ The Android companion application is structured using Modern Android Architectur
 
 ```
 app/src/main/java/com/deskbot/os/
-├── MainActivity.kt                     # Root Compose entrypoint, 4-tab scaffold, navigation
-├── MqttManager.kt                      # AWS IoT SDK wrapper, SigV4 credentials, heartbeat, QoS 0
-├── service/
-│   └── DeskBotNotificationListener.kt  # Play Store-compliant WhatsApp bridge & anti-backlog engine
-├── data/
-│   ├── ConsentManager.kt               # Jetpack DataStore preferences (allowlist mode, DND, privacy)
-│   ├── DeskBotDatabase.kt              # Room Database v9 (MIGRATION_8_9 schema upgrades)
-│   ├── FilterEntities.kt               # Room entities: AllowedConversationEntity, DiscoveredChatEntity
-│   ├── FilterDao.kt                    # Data Access Object for allowlist, nicknames, muting
-│   ├── PostureEntities.kt              # Room entities for posture telemetry & daily summary reports
-│   ├── PostureDao.kt                   # DAO for historical aggregations and compliance statistics
-│   ├── AppBlockingRule.kt              # Daily focus budget rules per package (Room v9)
-│   └── AppLimitBreakEvent.kt           # Focus budget breach audit log (Room v9)
-├── work/
-│   └── AppBudgetTrackingWorker.kt      # UsageStatsManager budget monitor -> BreathingOverlayService
-└── ui/
-    ├── DotMatrixTheme.kt               # Pure #000000, #00F0FF accent, monospace telemetry, 4dp grid, haptics
-    ├── OledPreviewCard.kt              # Pixel-exact 128x64 Canvas matrix (5x7 glyphs, Crossfade, pixel grid)
-    ├── HomeScreen.kt                   # Posture hero, eye/water tiles, Top-3 Apps card, bridge row, latency pill
-    ├── TopThreeAppsCard.kt             # Tactile Top-3 Apps Used & daily focus budget editor (UsageStatsManager)
-    ├── BridgeScreen.kt                 # Progressive ONLY MY CHATS | ALL CHATS, nickname sheet, OLED Test Sender
-    ├── DeskScreen.kt                   # Segmented TASKS (max 6) | TIMETABLE (max 10) sync with monotonic rev
-    ├── ReportScreen.kt                 # TODAY | 7 DAYS posture, app budget breaks, latency & Intent export
-    └── OnboardingAndSettings.kt        # 3-step privacy disclosure, OTA window trigger, pixel grid toggle
+â”œâ”€â”€ MainActivity.kt                     # Root Compose entrypoint, 4-tab scaffold, navigation
+â”œâ”€â”€ MqttManager.kt                      # AWS IoT SDK wrapper, SigV4 credentials, heartbeat, QoS 0
+â”œâ”€â”€ service/
+â”‚   â””â”€â”€ DeskBotNotificationListener.kt  # Play Store-compliant WhatsApp bridge & anti-backlog engine
+â”œâ”€â”€ data/
+â”‚   â”œâ”€â”€ ConsentManager.kt               # Jetpack DataStore preferences (allowlist mode, DND, privacy)
+â”‚   â”œâ”€â”€ DeskBotDatabase.kt              # Room Database v9 (MIGRATION_8_9 schema upgrades)
+â”‚   â”œâ”€â”€ FilterEntities.kt               # Room entities: AllowedConversationEntity, DiscoveredChatEntity
+â”‚   â”œâ”€â”€ FilterDao.kt                    # Data Access Object for allowlist, nicknames, muting
+â”‚   â”œâ”€â”€ PostureEntities.kt              # Room entities for posture telemetry & daily summary reports
+â”‚   â”œâ”€â”€ PostureDao.kt                   # DAO for historical aggregations and compliance statistics
+â”‚   â”œâ”€â”€ AppBlockingRule.kt              # Daily focus budget rules per package (Room v9)
+â”‚   â””â”€â”€ AppLimitBreakEvent.kt           # Focus budget breach audit log (Room v9)
+â”œâ”€â”€ work/
+â”‚   â””â”€â”€ AppBudgetTrackingWorker.kt      # UsageStatsManager budget monitor -> BreathingOverlayService
+â””â”€â”€ ui/
+    â”œâ”€â”€ DotMatrixTheme.kt               # Pure #000000, #00F0FF accent, monospace telemetry, 4dp grid, haptics
+    â”œâ”€â”€ OledPreviewCard.kt              # Pixel-exact 128x64 Canvas matrix (5x7 glyphs, Crossfade, pixel grid)
+    â”œâ”€â”€ HomeScreen.kt                   # Posture hero, eye/water tiles, Top-3 Apps card, bridge row, latency pill
+    â”œâ”€â”€ TopThreeAppsCard.kt             # Tactile Top-3 Apps Used & daily focus budget editor (UsageStatsManager)
+    â”œâ”€â”€ BridgeScreen.kt                 # Progressive ONLY MY CHATS | ALL CHATS, nickname sheet, OLED Test Sender
+    â”œâ”€â”€ DeskScreen.kt                   # Segmented TASKS (max 6) | TIMETABLE (max 10) sync with monotonic rev
+    â”œâ”€â”€ ReportScreen.kt                 # TODAY | 7 DAYS posture, app budget breaks, latency & Intent export
+    â””â”€â”€ OnboardingAndSettings.kt        # 3-step privacy disclosure, OTA window trigger, pixel grid toggle
 ```
 
 ### 5.1 Tactile Dot Matrix Visual Design System (`DotMatrixTheme.kt`)
@@ -426,9 +426,9 @@ app/src/main/java/com/deskbot/os/
   - Strict 4dp metric grid: 16dp outer screen margin, 16dp card padding, 12dp card gap, 24dp section spacing, 56dp list rows, 32dp tag chips, 52dp primary action buttons.
   - Zero elevation drop-shadows; tactile surface separation achieved entirely via 1dp hairlines and contrast steps.
 
-### 5.2 Pixel-Exact 128×64 OLED Preview Card (`OledPreviewCard.kt`)
+### 5.2 Pixel-Exact 128Ã—64 OLED Preview Card (`OledPreviewCard.kt`)
 - Renders an authentic SH1106 OLED matrix representation within an embedded canvas container.
-- Employs a 5×7 binary dot font matrix with 1px horizontal and vertical inter-pixel spacing (cell pitch: 6×8 pixels).
+- Employs a 5Ã—7 binary dot font matrix with 1px horizontal and vertical inter-pixel spacing (cell pitch: 6Ã—8 pixels).
 - Accurately renders:
   1. Top status line with sender nickname (truncated at 15 characters).
   2. Horizontal hairline divider.
@@ -458,23 +458,23 @@ app/src/main/java/com/deskbot/os/
 - **Progressive Allowlist Architecture:**
   - `ONLY MY CHATS` Mode: Messages are forwarded exclusively if the sender matches an active entry in `allowed_conversations` (supporting `EXACT`, `CONTAINS`, `STARTS_WITH`, and `REGEX` patterns).
   - `ALL CHATS` Mode: First-time switch displays a mandatory confirmation bottom sheet (`"Forward every chat?"`). Allows all incoming WhatsApp messages while continuing to respect individually muted chats and applying saved ASCII nicknames.
-- **Deduplication & Heartbeat:** In-memory ≤3s burst duplicate suppression (`NotificationBridgePolicy.isDuplicateWithinWindow`), 65s repeat-payload cooldown (`isWithinRepeatCooldown`), `FLAG_ONGOING_EVENT | FLAG_NO_CLEAR` + WhatsApp status boilerplate filtering (`"checking for new messages"`, `"whatsapp web is currently active"`, `"tap for more info"`), group-summary filtering, 90s freshness (`id` + `ts` + `ageS <= 90`), and ~60s `{"listener":true}` heartbeat.
+- **Deduplication & Heartbeat:** In-memory â‰¤3s burst duplicate suppression (`NotificationBridgePolicy.isDuplicateWithinWindow`), 65s repeat-payload cooldown (`isWithinRepeatCooldown`), `FLAG_ONGOING_EVENT | FLAG_NO_CLEAR` + WhatsApp status boilerplate filtering (`"checking for new messages"`, `"whatsapp web is currently active"`, `"tap for more info"`), group-summary filtering, 90s freshness (`id` + `ts` + `ageS <= 90`), and ~60s `{"listener":true}` heartbeat.
 
 ### 5.4 Top-3 Apps Used & Play-Safe Guided Breathing Pause (`TopThreeAppsCard.kt`, `AppBudgetTrackingWorker.kt`, `BreathingOverlayService.kt`)
 - **On-Device Usage Telemetry:** Queries `UsageStatsManager` (`queryAndAggregateUsageStats` + `queryEvents` over a 10-minute active session window), filters out launchers/system UI/input methods/self, and ranks the top 3 apps used today.
-- **Configurable Daily Budgets & Reliable Overlay Trigger:** Users tap any of the top 3 apps on `HOME` to set a daily focus budget (`AppBlockingRule` in Room v9). When `AppLimitEvaluator` detects an active foreground violation, `AppBudgetTrackingWorker` launches `BreathingOverlayService` via `ContextCompat.startForegroundService()` (`foregroundServiceType="dataSync"`, avoiding Android 8–15 background `startService()` restrictions) and logs an `AppLimitBreakEvent` surfaced in `REPORT`.
+- **Configurable Daily Budgets & Reliable Overlay Trigger:** Users tap any of the top 3 apps on `HOME` to set a daily focus budget (`AppBlockingRule` in Room v9). When `AppLimitEvaluator` detects an active foreground violation, `AppBudgetTrackingWorker` launches `BreathingOverlayService` via `ContextCompat.startForegroundService()` (`foregroundServiceType="dataSync"`, avoiding Android 8â€“15 background `startService()` restrictions) and logs an `AppLimitBreakEvent` surfaced in `REPORT`.
 - **Play-Safe Guided Breathing UI:** Tactile Dot Matrix overlay (`FLAG_NOT_TOUCH_MODAL`, unobstructed system back/home/calls) with violation context banner, selectable `4-4-4-4 BOX` / `4-4-6 CALM` patterns (`BreathingExerciseEngine`), `INHALE` / `HOLD` / `EXHALE` / `REST` phases, cycle progress, optional haptic/sound cues, `DONE BREATHING` / `SNOOZE 2M` / `DISMISS` actions, plus a `TRY BREATHING` manual preview trigger on `HOME`.
 - **Play Store Compliance:** Gated behind `UsageAccessConsentDisclosureDialog` (`PACKAGE_USAGE_STATS`) and `Settings.canDrawOverlays()` with zero external transmission and zero `READ_CONTACTS`.
 
 ### 5.5 Non-Negotiable System Invariants
-- **Firmware v4.5 Contract:** Monotonic `rev` on tasks, timetable, and settings syncs; max 6 tasks, max 10 timetable slots, 1–15 char ASCII display labels; dual-path LAN UDP (`4210`) + AWS IoT MQTT/TLS (`8883`).
+- **Firmware v4.5 Contract:** Monotonic `rev` on tasks, timetable, and settings syncs; max 6 tasks, max 10 timetable slots, 1â€“15 char ASCII display labels; dual-path LAN UDP (`4210`) + AWS IoT MQTT/TLS (`8883`).
 - **Uncalibrated Battery Gate:** `BATTERY_ADC_CALIBRATED = false` (`batCalibrated: false`) enforces `--` on SH1106 OLED and Android HUD/Settings until the hardware voltage divider is calibrated.
 - **Zero-Storage Privacy:** Zero chat/message history stored in Room or SharedPreferences; zero `READ_CONTACTS`.
 
 ### 5.6 Offline 2000 mAh LiPo Battery Calibration & OCV Estimation Protocol
 - **Default Safety Gate:** Keep `BATTERY_ADC_CALIBRATED = false` (`batCalibrated: false`, `--` on SH1106 OLED and Android HUD/Settings) until bench validation passes.
-- **Calibration State Machine:** `UNCALIBRATED` → `CALIBRATING` → `CALIBRATED` → `FAULT` (entered on out-of-range/invalid divider readings, reverting display to `--`).
-- **Quiet-Period Load-Sag Recheck:** `NORMAL` → `LOW_VOLTAGE_SUSPECTED` → `RECHECK` (during quiet RF/OLED/buzzer window) → `LOW_BATTERY_WARNING` so transient buzzer, OLED, or Wi-Fi TX current spikes never trigger false low-battery alarms.
+- **Calibration State Machine:** `UNCALIBRATED` â†’ `CALIBRATING` â†’ `CALIBRATED` â†’ `FAULT` (entered on out-of-range/invalid divider readings, reverting display to `--`).
+- **Quiet-Period Load-Sag Recheck:** `NORMAL` â†’ `LOW_VOLTAGE_SUSPECTED` â†’ `RECHECK` (during quiet RF/OLED/buzzer window) â†’ `LOW_BATTERY_WARNING` so transient buzzer, OLED, or Wi-Fi TX current spikes never trigger false low-battery alarms.
 - **Two-Stage Characterization:**
   - **Stage 1 (ADC Transfer Fit):** Offline DC bench supply + DMM (`V_bat` vs. `A0` raw ADC) linear fit and independent validation, avoiding ESP8266 5 ms `analogRead()` caching and Wi-Fi modem-sleep ADC reference shifts.
   - **Stage 2 (2000 mAh Cell OCV-to-SoC):** Rested open-circuit voltage (OCV) vs. state-of-charge (SoC) lookup table using actual cell capacity; no coulomb counting or EKF without dedicated current-sensing hardware.
@@ -486,9 +486,15 @@ app/src/main/java/com/deskbot/os/
   5. Active-load vs. quiet-period load-sag comparison log.
   6. Independent validation Voltage & SoC Mean Absolute Error (MAE).
 
+### 5.7 DeskBot OS v2.0 Upgrade (Room v10, Operator Profiles & Remote AI Delay Sync)
+- **Room v9 -> v10 Additive Migration:** Replaced `fallbackToDestructiveMigration()` with `MIGRATION_9_10`, adding `OperatorProfileEntity` (default `"Om Kasvala"`), `ProfileAliasEntity`, `AiSessionLogEntity` (`UNIQUE(deviceId, sourceRecordId)`), `PendingOperationEntity`, and `profileId` / `isSample` columns. `SampleDataSeeder` is gated to `BuildConfig.DEBUG` one-time empty-table seeding.
+- **Analytics Ingestion & 45-Day Retention:** Android subscribes to `deskbot/analytics/sync` (QoS 1), normalizes Python UTC timestamps, matches operator profiles/aliases, and inserts via `INSERT OR IGNORE`; `DataRetentionWorker` retains `ai_session_logs` for 45 days.
+- **Remote AI Delay Sync (`deskbot/ai/delays/*`):** `deskbot/ai/delays/set` (QoS 1, non-retained), `deskbot/ai/delays/ack` (QoS 1), and `deskbot/ai/delays/state` (QoS 1, retained) allow `SettingsBottomSheet` (`AI DETECTION` steppers `1..300s`) to update `01_AI_Engine/deskbot_config.json` atomically (`tempfile` + `os.replace`) and apply on the main HUD thread.
+- **Dot-Matrix UI v2.0 & Dead-Code Cleanup:** Added `DotNumeral`, `DotWordmark`, `DotTabIcon`, `DotSegmentedBar`, `[OM]` `ProfileSwitcherSheet`, `TODAY | 7D | 30D` `HeatStrip` in `ReportScreen`, centered Breathing Overlay inner text, and removed unwired legacy composables (`DailySummaryReportScreen.kt`, `DeskTimetableManagerCard.kt`, `WhatsAppNicknameManagerModal.kt`).
+
 ---
 
-## 6. Comprehensive 11-Week Execution Roadmap (Nov 30, 2026 – Feb 13, 2027)
+## 6. Comprehensive 11-Week Execution Roadmap (Nov 30, 2026 â€“ Feb 13, 2027)
 
 To guide the final semester through Project Review 2, Guide Sign-off, Report Submission, and the Final Defense Viva, the following 11-week master execution plan is established:
 
@@ -500,58 +506,58 @@ Nov 30          Dec 21             Jan 11          Jan 25          Feb 10   Feb 
   & LiPo Calibration & App Polish    Enclosure Final & Thesis Prep   Viva Voce
 ```
 
-### Week 1 (November 30 – December 6, 2026): Review 1 Debrief & A0 Battery ADC Calibration
+### Week 1 (November 30 â€“ December 6, 2026): Review 1 Debrief & A0 Battery ADC Calibration
 - Review 1 panel debrief; document faculty feedback regarding hardware aesthetics and mobile UX.
-- Construct the 100 kΩ / 220 kΩ precision resistor voltage divider on the analog pin (A0).
+- Construct the 100 kÎ© / 220 kÎ© precision resistor voltage divider on the analog pin (A0).
 - Perform two-point ADC calibration using a bench power supply:
   - Step voltage from 3.20V to 4.20V in 0.10V increments; record raw 10-bit integer ADC values.
   - Update `ADC_EMPTY_RAW` (520) and `ADC_FULL_RAW` (740) in `DeskBot_Final.ino`.
   - Toggle `BATTERY_ADC_ENABLED = true` and verify battery percentage telemetry over `deskbot/device/state`.
 
-### Week 2 (December 7 – December 13, 2026): Power Consumption Profiling & Battery Endurance
+### Week 2 (December 7 â€“ December 13, 2026): Power Consumption Profiling & Battery Endurance
 - Measure current consumption across operating states using a digital multimeter / Nordic Power Profiler:
-  - Active Display + Wi-Fi Connected: ~85–110 mA.
+  - Active Display + Wi-Fi Connected: ~85â€“110 mA.
   - OLED Dimmed (40/255 contrast): ~65 mA.
-  - Wi-Fi Modem-Sleep Mode: ~28–35 mA.
+  - Wi-Fi Modem-Sleep Mode: ~28â€“35 mA.
 - Calculate battery runtime on a 1200 mAh LiPo cell (target: 14+ hours of continuous desk presence).
 - Optimize LittleFS flash wear-leveling to minimize unnecessary write cycles during task updates.
 
-### Week 3 (December 14 – December 20, 2026): Posture Model Field Validation & Lighting Stress Test
+### Week 3 (December 14 â€“ December 20, 2026): Posture Model Field Validation & Lighting Stress Test
 - Conduct ergonomics detection field trials with 10 student volunteers across varying lighting (natural sunlight, fluorescent, low-light desk lamp).
 - Benchmark accuracy of the hybrid model (RandomForest vs. Spine Ratio safeguard); record false-positive rates for slouching and phone distraction.
 - Fine-tune ear-to-shoulder displacement threshold constants in `01_AI_Engine/core_posture.py`.
 
-### Week 4 (December 21 – December 27, 2026): Network Resilience & Dual-Path Fallback Benchmarking
+### Week 4 (December 21 â€“ December 27, 2026): Network Resilience & Dual-Path Fallback Benchmarking
 - Benchmark latency and packet delivery rate:
   - LAN UDP port `4210` local path vs. AWS IoT Core MQTT over TLS `8883`.
   - Simulate router congestion and Internet WAN disconnects.
   - Validate that the ESP8266 seamlessly switches between LAN UDP and AWS MQTT without UI locking or buzzer stutter.
 
-### Week 5 (December 28, 2026 – January 3, 2027): Android Companion App Stress Testing & Doze Optimization
+### Week 5 (December 28, 2026 â€“ January 3, 2027): Android Companion App Stress Testing & Doze Optimization
 - Test the Android Notification Bridge under extended Android Doze Mode and standby conditions.
 - Verify that Room Database v9 migrations execute flawlessly from clean installs and historical v8 schemas.
 - Execute unit test suite (`FirmwareContractSyncTest.kt`) to ensure all 15/15 unit tests remain green.
 
-### Week 6 (January 4 – January 10, 2027): Custom PCB Layout & Schematic Capture
+### Week 6 (January 4 â€“ January 10, 2027): Custom PCB Layout & Schematic Capture
 - Transition circuit from prototype protoboard to a custom printed circuit board (PCB) designed in EasyEDA / KiCad.
 - Schematic components: ESP8266-12F module, TP4056 USB-C LiPo charge controller, AMS1117-3.3 voltage regulator, buzzer driver transistor, capacitive touch sensor header, and I2C pull-ups.
 - Generate Gerber files and bill of materials (BOM).
 
-### Week 7 (January 11 – January 17, 2027): Hardware Enclosure Revision 2 (3D Printing & Assembly)
+### Week 7 (January 11 â€“ January 17, 2027): Hardware Enclosure Revision 2 (3D Printing & Assembly)
 - Design Enclosure v2 in Fusion 360:
   - Internal mounting clips for the custom PCB and 1200 mAh LiPo battery.
   - Acoustic resonance chamber for the passive buzzer to enhance tone clarity without volume clipping.
   - Chamfered bezel framing the SH1106 OLED display matching the mobile app's Dot Matrix aesthetic.
 - 3D print final enclosure using matte black PLA with 0.16 mm layer height.
 
-### Week 8 (January 18 – January 24, 2027): Project Review 2 Presentation & Interim Sign-Off
+### Week 8 (January 18 â€“ January 24, 2027): Project Review 2 Presentation & Interim Sign-Off
 - Present full physical and software system before the ICT Department Project Committee:
   - Live posture detection with real-time HUD and desk robot reaction.
   - Live WhatsApp notification forwarding with OLED matrix preview and custom display names.
   - Tactile Dot Matrix Android UI demo and 7-day report telemetry.
 - Secure Project Review 2 interim guide sign-off.
 
-### Week 9 (January 25 – January 31, 2027): Comprehensive IEEE Capstone Thesis Drafting
+### Week 9 (January 25 â€“ January 31, 2027): Comprehensive IEEE Capstone Thesis Drafting
 - Compile complete IEEE-compliant Capstone Thesis:
   - Chapter 1: Introduction, Problem Formulation & Clinical Context of Ergonomic Disorders.
   - Chapter 2: Literature Review on Computer Vision Ergonomics & IoT Wellness Companions.
@@ -562,13 +568,13 @@ Nov 30          Dec 21             Jan 11          Jan 25          Feb 10   Feb 
   - Chapter 7: Conclusion & Future Scope.
 - **Guide Final Approval Milestone:** Complete thesis review and formal guide approval by **January 29, 2027**.
 
-### Week 10 (February 1 – February 7, 2027): Final Report Submission & Defense Rehearsal
+### Week 10 (February 1 â€“ February 7, 2027): Final Report Submission & Defense Rehearsal
 - **Formal Thesis Submission:** Submit final hardbound copies and digital archives to Marwadi University ICT Department by **February 1, 2027**.
 - Prepare high-resolution presentation slides and live demonstration fallback videos.
 - Conduct simulated viva defense sessions covering architecture trade-offs, security considerations, and edge cases.
 
-### Week 11 (February 8 – February 13, 2027): Final Project Viva Voce & Demonstration
-- Defend the DeskBot OS Capstone Project before the External Board of Examiners (**February 10–13, 2027**).
+### Week 11 (February 8 â€“ February 13, 2027): Final Project Viva Voce & Demonstration
+- Defend the DeskBot OS Capstone Project before the External Board of Examiners (**February 10â€“13, 2027**).
 - Deliver live system demonstration showcasing physical robot response, real-time computer vision inference, and Android companion control.
 - Conclude degree requirement for B.Tech. ICT Semester 8 (`01CT3801`).
 
@@ -579,11 +585,11 @@ Nov 30          Dec 21             Jan 11          Jan 25          Feb 10   Feb 
 ```
 ====================================================================================================
 TEST EXECUTION REPORT: com.deskbot.os.FirmwareContractSyncTest
-DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RATE: 34 / 34 (100%)
+DATE: December 9, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RATE: 35 / 35 (100%)
 ====================================================================================================
 ```
 
-- **Unit Test Coverage (`FirmwareContractSyncTest.kt`):** 34/34 passing (`0` failed, `0` skipped), covering ASCII sanitization, 1–15 char display labels, monotonic `rev`, task (max 6) & timetable (max 10) JSON contracts, uncalibrated battery (`batCalibrated: false`) & OTA payloads, 3s burst deduplication, 65s repeat-payload cooldown, WhatsApp status boilerplate filtering, `ONLY_MY_CHATS` vs `ALL_CHATS` policy, zero message storage, Top-3 Apps filtering/sorting (`AppUsageHelper`), guided breathing phase/cycle math (`BreathingExerciseEngine`), and limit-violation trigger rules (`AppLimitEvaluator`).
+- **Unit Test Coverage (`FirmwareContractSyncTest.kt`):** 35/35 passing (`0` failed, `0` skipped), covering ASCII sanitization, 1â€“15 char display labels, monotonic `rev`, task (max 6) & timetable (max 10) JSON contracts, uncalibrated battery (`batCalibrated: false`) & OTA payloads, 3s burst deduplication, 65s repeat-payload cooldown, WhatsApp status boilerplate filtering, `ONLY_MY_CHATS` vs `ALL_CHATS` policy, zero message storage, Top-3 Apps filtering/sorting (`AppUsageHelper`), guided breathing phase/cycle math (`BreathingExerciseEngine`), and limit-violation trigger rules (`AppLimitEvaluator`).
 - **Debug APK Output:** `03_Android_App/app/build/outputs/apk/debug/app-debug.apk` (`BUILD SUCCESSFUL`).
 
 ### Open Action Register (Ahead of Review 2 & Final Viva)
@@ -591,17 +597,17 @@ DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RA
   - Replace deprecated `Icons.Filled.KeyboardArrowRight` in `HomeScreen.kt` with `Icons.AutoMirrored.Filled.KeyboardArrowRight` (cosmetic lint warning).
   - Verify `TopThreeAppsDotMatrixCard` live polling and `BreathingOverlayService` takeover on physical Android 15 device after granting `PACKAGE_USAGE_STATS` and `SYSTEM_ALERT_WINDOW`.
 - **`[Keep Gated Until Hardware/PCB]`**:
-  - `BATTERY_ADC_CALIBRATED = false` (`batCalibrated: false`, `--` on OLED and Android HUD/Settings) until the 100 kΩ / 220 kΩ voltage divider on `A0` is wired and two-point calibrated on the custom PCB.
+  - `BATTERY_ADC_CALIBRATED = false` (`batCalibrated: false`, `--` on OLED and Android HUD/Settings) until the 100 kÎ© / 220 kÎ© voltage divider on `A0` is wired and two-point calibrated on the custom PCB.
 - **`[Measure for Viva]`**:
   - Dual-path transport latency benchmarks: LAN UDP (`port 4210`) vs. AWS IoT Core MQTT/TLS (`port 8883`) under Wi-Fi congestion.
-  - ESP8266 current draw across active OLED (`85–110 mA`), dimmed OLED (`~65 mA`), and modem-sleep (`28–35 mA`) on 1200 mAh LiPo.
+  - ESP8266 current draw across active OLED (`85â€“110 mA`), dimmed OLED (`~65 mA`), and modem-sleep (`28â€“35 mA`) on 1200 mAh LiPo.
   - 10-volunteer posture classification accuracy across lighting conditions (`core_posture.py` RF/MLP + Spine Ratio safeguard).
 
-*Author: Om Kasvala — Marwadi University ICT Department — DeskBot OS Capstone Project*
+*Author: Om Kasvala â€” Marwadi University ICT Department â€” DeskBot OS Capstone Project*
 
 ---
 
-## 10. Python Vision HUD v3.8 — Verified Runtime Benchmarks & Architecture (Dec 2026)
+## 10. Python Vision HUD v3.8 â€” Verified Runtime Benchmarks & Architecture (Dec 2026)
 
 * **Measured Memory (Working Set / Peak):** 403.6 MB at 6s warmup (404.6 MB peak), rising to 478.6 MB active (478.6 MB peak) and 473.2 MB paused (479.8 MB peak), releasing cleanly on exit.
 * **Measured CPU Activity:** Cumulative CPU time moved from 4.86s (6s warmup) to 11.73s (+10s active run, ~6.87s CPU delta) and 30.11s after pause/wait intervals.
@@ -610,7 +616,7 @@ DATE: December 2, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RA
 
 ---
 
-## 10. Python Vision HUD v3.8 — Verified Runtime Benchmarks & Architecture
+## 10. Python Vision HUD v3.8 â€” Verified Runtime Benchmarks & Architecture
 
 * **Working Set RAM (PID 11144):** 405.5 MB warmup, 470.8 MB active (BALANCED +10s), 411.5 MB in ECO BG, and 345.4 MB when PAUSED (PeakMB 484.2 MB), releasing cleanly on exit.
 * **Private Bytes & CPU Time:** PrivateMB reached 1238.2 MB under active vision/runtime load; cumulative CPU_Sec measured 4.48s (warmup), 11.41s (BALANCED +10s), 85.08s (ECO BG sample), and 96.59s (PAUSED sample).

@@ -8,13 +8,18 @@ import com.amazonaws.mobileconnectors.iot.AWSIotMqttClientStatusCallback.AWSIotM
 import com.amazonaws.mobileconnectors.iot.AWSIotMqttManager
 import com.amazonaws.mobileconnectors.iot.AWSIotMqttQos
 import com.amazonaws.regions.Regions
+import com.deskbot.os.data.AiSessionLogEntity
 import com.deskbot.os.data.DeskBotDatabase
+import com.deskbot.os.data.PendingOperationEntity
 import com.deskbot.os.data.PostureEntity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,11 +49,75 @@ data class DeviceHeartbeat(
     val lastSeenMs: Long = System.currentTimeMillis()
 )
 
+data class AiDelaysSnapshot(
+    val deviceId: String = "DeskBot_Unit_01",
+    val slouchDelay: Int = 5,
+    val drowsyDelay: Int = 3,
+    val phoneDelay: Int = 10,
+    val pcOnline: Boolean = false,
+    val syncStatus: String = "IDLE",
+    val lastRequestId: String = ""
+)
+
+object AnalyticsSyncHelper {
+    fun normalizeUtcTimestampMs(raw: Any?): Long {
+        when (raw) {
+            is Number -> {
+                val v = raw.toLong()
+                return if (v < 10_000_000_000L) v * 1000L else v
+            }
+            is String -> {
+                val trimmed = raw.trim()
+                trimmed.toLongOrNull()?.let { v ->
+                    return if (v < 10_000_000_000L) v * 1000L else v
+                }
+                val patterns = listOf(
+                    "yyyy-MM-dd HH:mm:ss",
+                    "yyyy-MM-dd'T'HH:mm:ss'Z'",
+                    "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                    "yyyy-MM-dd'T'HH:mm:ss"
+                )
+                for (p in patterns) {
+                    try {
+                        val sdf = SimpleDateFormat(p, Locale.US).apply {
+                            timeZone = TimeZone.getTimeZone("UTC")
+                        }
+                        val parsed = sdf.parse(trimmed)
+                        if (parsed != null) return parsed.time
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        return System.currentTimeMillis()
+    }
+
+    fun buildAiDelaysSetPayload(
+        deviceId: String,
+        requestId: String,
+        slouchDelay: Int,
+        drowsyDelay: Int,
+        phoneDelay: Int
+    ): String {
+        val delaysObj = JSONObject().apply {
+            put("slouch_delay", slouchDelay.coerceIn(1, 300))
+            put("drowsy_delay", drowsyDelay.coerceIn(1, 300))
+            put("phone_delay", phoneDelay.coerceIn(1, 300))
+        }
+        return JSONObject().apply {
+            put("device", deviceId)
+            put("requestId", requestId)
+            put("schemaVersion", 1)
+            put("ai_delays", delaysObj)
+        }.toString()
+    }
+}
+
 class MqttManager private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private var managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val postureDao = DeskBotDatabase.getDatabase(appContext).postureDao()
+    private val database = DeskBotDatabase.getDatabase(appContext)
+    private val postureDao = database.postureDao()
 
     private val _connectionState = MutableStateFlow(ConnectionState.STANDALONE)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
@@ -79,6 +148,9 @@ class MqttManager private constructor(context: Context) {
 
     private val _transportLatencyMs = MutableStateFlow(-1L)
     val transportLatencyMs: StateFlow<Long> = _transportLatencyMs.asStateFlow()
+
+    private val _aiDelaysState = MutableStateFlow(AiDelaysSnapshot())
+    val aiDelaysState: StateFlow<AiDelaysSnapshot> = _aiDelaysState.asStateFlow()
 
     private var publishTimestampMs = 0L
 
@@ -131,6 +203,10 @@ class MqttManager private constructor(context: Context) {
         const val TOPIC_TOUCH_WATER_ACK = "deskbot/touch/water_ack"
         const val TOPIC_DEVICE_STATE = "deskbot/device/state"
         const val TOPIC_DEVICE_EVENTS = "deskbot/device/events"
+        const val TOPIC_ANALYTICS_SYNC = "deskbot/analytics/sync"
+        const val TOPIC_AI_DELAYS_SET = "deskbot/ai/delays/set"
+        const val TOPIC_AI_DELAYS_ACK = "deskbot/ai/delays/ack"
+        const val TOPIC_AI_DELAYS_STATE = "deskbot/ai/delays/state"
 
         private const val PACKET_TIMEOUT_WINDOW_MS = 15000L
         private const val WATCHDOG_INTERVAL_MS = 2000L
@@ -324,6 +400,91 @@ class MqttManager private constructor(context: Context) {
                 }
             }
 
+            val analyticsSyncListener = { _: String, data: ByteArray ->
+                managerScope.launch {
+                    try {
+                        val json = JSONObject(String(data, Charsets.UTF_8))
+                        val deviceId = json.optString("device", "DeskBot_Unit_01")
+                        val records = json.optJSONArray("records") ?: return@launch
+                        val profileDao = database.profileDao()
+                        val aiDao = database.aiSessionLogDao()
+                        val receivedAt = System.currentTimeMillis()
+                        val toInsert = mutableListOf<AiSessionLogEntity>()
+
+                        for (i in 0 until records.length()) {
+                            val rec = records.optJSONObject(i) ?: continue
+                            val sourceRecordId = rec.optLong("id", -1L)
+                            if (sourceRecordId < 0L) continue
+                            val operatorName = rec.optString("user", "").trim()
+                            val aiState = rec.optString("state", "UNKNOWN")
+                            val eventTimeUtc = AnalyticsSyncHelper.normalizeUtcTimestampMs(rec.opt("time"))
+                            val matchedProfileId = if (operatorName.isNotBlank()) {
+                                profileDao.findProfileIdByName(operatorName)
+                                    ?: profileDao.findProfileIdByAlias(operatorName)
+                            } else {
+                                null
+                            }
+                            toInsert.add(
+                                AiSessionLogEntity(
+                                    deviceId = deviceId,
+                                    sourceRecordId = sourceRecordId,
+                                    profileId = matchedProfileId,
+                                    operatorName = operatorName.ifBlank { "Unassigned" },
+                                    eventTimeUtc = eventTimeUtc,
+                                    aiState = aiState,
+                                    receivedAtUtc = receivedAt
+                                )
+                            )
+                        }
+
+                        if (toInsert.isNotEmpty()) {
+                            database.runInTransaction {
+                                kotlinx.coroutines.runBlocking {
+                                    aiDao.insertAllIgnore(toInsert)
+                                }
+                            }
+                            Log.i(TAG, "Ingested ${toInsert.size} records from $TOPIC_ANALYTICS_SYNC")
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error ingesting $TOPIC_ANALYTICS_SYNC", e)
+                    }
+                }
+                Unit
+            }
+
+            val aiDelaysStateListener = { topic: String, data: ByteArray ->
+                try {
+                    val json = JSONObject(String(data, Charsets.UTF_8))
+                    val delays = json.optJSONObject("ai_delays") ?: json
+                    val deviceId = json.optString("device", _aiDelaysState.value.deviceId)
+                    val slouch = delays.optInt("slouch_delay", _aiDelaysState.value.slouchDelay).coerceIn(1, 300)
+                    val drowsy = delays.optInt("drowsy_delay", _aiDelaysState.value.drowsyDelay).coerceIn(1, 300)
+                    val phone = delays.optInt("phone_delay", _aiDelaysState.value.phoneDelay).coerceIn(1, 300)
+                    val reqId = json.optString("requestId", "")
+                    val status = if (topic == TOPIC_AI_DELAYS_ACK) {
+                        json.optString("status", "applied").uppercase()
+                    } else {
+                        "SYNCED"
+                    }
+                    _aiDelaysState.value = _aiDelaysState.value.copy(
+                        deviceId = deviceId,
+                        slouchDelay = slouch,
+                        drowsyDelay = drowsy,
+                        phoneDelay = phone,
+                        pcOnline = true,
+                        syncStatus = status,
+                        lastRequestId = reqId
+                    )
+                    if (topic == TOPIC_AI_DELAYS_ACK && reqId.isNotBlank()) {
+                        managerScope.launch {
+                            database.pendingOperationDao().deleteById(reqId)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error handling $topic", e)
+                }
+            }
+
             try {
                 // Subscribe strictly to TOPIC_POSTURE_LIVE to avoid duplicate delivery from catch-all
                 mqttClient?.subscribeToTopic(TOPIC_POSTURE_LIVE, AWSIotMqttQos.QOS0) { t, d -> listener(t, d) }
@@ -334,8 +495,11 @@ class MqttManager private constructor(context: Context) {
                 mqttClient?.subscribeToTopic(TOPIC_DEVICE_EVENTS, AWSIotMqttQos.QOS0) { t, d ->
                     Log.d(TAG, "Received device event on $t: ${String(d, Charsets.UTF_8)}")
                 }
+                mqttClient?.subscribeToTopic(TOPIC_ANALYTICS_SYNC, AWSIotMqttQos.QOS1) { t, d -> analyticsSyncListener(t, d) }
+                mqttClient?.subscribeToTopic(TOPIC_AI_DELAYS_ACK, AWSIotMqttQos.QOS1) { t, d -> aiDelaysStateListener(t, d) }
+                mqttClient?.subscribeToTopic(TOPIC_AI_DELAYS_STATE, AWSIotMqttQos.QOS1) { t, d -> aiDelaysStateListener(t, d) }
                 isSubscribed.set(true)
-                Log.i(TAG, "Subscribed successfully to $TOPIC_POSTURE_LIVE, $TOPIC_WATER_ACK, $TOPIC_DEVICE_STATE")
+                Log.i(TAG, "Subscribed successfully to $TOPIC_POSTURE_LIVE, $TOPIC_WATER_ACK, $TOPIC_DEVICE_STATE, $TOPIC_ANALYTICS_SYNC, $TOPIC_AI_DELAYS_STATE")
             } catch (e: Exception) {
                 isSubscribed.set(false)
                 Log.w(TAG, "Subscription attempt deferred: ${e.message}")
@@ -456,6 +620,63 @@ class MqttManager private constructor(context: Context) {
                 }
             }
             _offlineQueueSize.value = offlineQueue.size
+
+            // Flush durable pending operations (e.g., AI delay updates queued offline)
+            val pendingDao = database.pendingOperationDao()
+            val durableOps = pendingDao.getPendingSync()
+            for (op in durableOps) {
+                if (!isBrokerConnected) break
+                try {
+                    mqttClient?.publishString(op.payload, op.topic, AWSIotMqttQos.QOS1)
+                    pendingDao.deleteById(op.operationId)
+                    Log.i(TAG, "Flushed durable pending op ${op.operationId} to ${op.topic}")
+                } catch (e: Exception) {
+                    pendingDao.updateStatus(op.operationId, "PENDING")
+                    Log.w(TAG, "Deferred durable op ${op.operationId}: ${e.message}")
+                    break
+                }
+            }
+        }
+    }
+
+    fun publishAiDelaysSet(
+        slouchDelay: Int,
+        drowsyDelay: Int,
+        phoneDelay: Int,
+        deviceId: String = _aiDelaysState.value.deviceId
+    ) {
+        val requestId = UUID.randomUUID().toString()
+        val payload = AnalyticsSyncHelper.buildAiDelaysSetPayload(
+            deviceId = deviceId,
+            requestId = requestId,
+            slouchDelay = slouchDelay,
+            drowsyDelay = drowsyDelay,
+            phoneDelay = phoneDelay
+        )
+        _aiDelaysState.value = _aiDelaysState.value.copy(
+            slouchDelay = slouchDelay.coerceIn(1, 300),
+            drowsyDelay = drowsyDelay.coerceIn(1, 300),
+            phoneDelay = phoneDelay.coerceIn(1, 300),
+            syncStatus = if (isBrokerConnected) "APPLYING..." else "QUEUED (OFFLINE)",
+            lastRequestId = requestId
+        )
+
+        managerScope.launch {
+            val op = PendingOperationEntity(
+                operationId = requestId,
+                deviceId = deviceId,
+                topic = TOPIC_AI_DELAYS_SET,
+                payload = payload
+            )
+            database.pendingOperationDao().upsert(op)
+            if (isBrokerConnected) {
+                try {
+                    mqttClient?.publishString(payload, TOPIC_AI_DELAYS_SET, AWSIotMqttQos.QOS1)
+                    Log.i(TAG, "Published $TOPIC_AI_DELAYS_SET ($requestId)")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Queued $TOPIC_AI_DELAYS_SET for retry: ${e.message}")
+                }
+            }
         }
     }
 

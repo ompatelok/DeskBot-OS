@@ -350,9 +350,9 @@ class DeskBotNotificationListener : NotificationListenerService() {
         lastNotifKey = dedupKey
         lastNotifKeyTime = nowMs
 
-        // 5. Evaluate policy against Room rules
+        // 5. Evaluate policy against Room rules for the active operator profile
         val filterDao = database.filterDao()
-        val allRules = filterDao.getAllConversationsSync(ALLOWED_PACKAGES.toList())
+        val allRules = filterDao.getAllConversationsSyncForProfile(ALLOWED_PACKAGES.toList(), prefs.activeProfileId)
         val nowEpochMs = System.currentTimeMillis()
 
         when (

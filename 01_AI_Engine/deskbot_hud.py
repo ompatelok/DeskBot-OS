@@ -218,6 +218,15 @@ def flush_acked_rows_on_main_thread():
             cur = db_conn.cursor()
             cur.executemany("UPDATE session_logs SET synced_to_cloud = 1 WHERE id = ?", ids_to_mark)
             db_conn.commit()
+    while not ai_delay_update_queue.empty():
+        try:
+            new_delays = ai_delay_update_queue.get_nowait()
+            state["slouch_delay"] = int(new_delays["slouch_delay"])
+            state["drowsy_delay"] = int(new_delays["drowsy_delay"])
+            state["phone_delay"] = int(new_delays["phone_delay"])
+            _set_toast("REMOTE AI DELAYS APPLIED", (52, 211, 153), 2.0)
+        except queue.Empty:
+            break
 
 
 # ==========================================
@@ -228,6 +237,9 @@ AWS_PORT = int(app_config["aws"]["port"])
 AWS_CLIENT_ID = app_config["device_id"] + "_Laptop"
 AWS_LIVE_TOPIC = "deskbot/posture/live"
 AWS_SYNC_TOPIC = "deskbot/analytics/sync"
+AWS_AI_DELAYS_SET_TOPIC = "deskbot/ai/delays/set"
+AWS_AI_DELAYS_ACK_TOPIC = "deskbot/ai/delays/ack"
+AWS_AI_DELAYS_STATE_TOPIC = "deskbot/ai/delays/state"
 
 UDP_IP = app_config["network"].get("udp_broadcast_ip", "255.255.255.255")
 UDP_PORT = int(app_config["network"].get("udp_port", 4210))
@@ -269,6 +281,8 @@ historical_batches_pending = 0
 
 live_tx_queue = queue.Queue(maxsize=8)
 batch_tx_queue = queue.Queue()
+ai_delay_update_queue = queue.Queue()
+config_file_lock = threading.Lock()
 pending_batch_lock = threading.Lock()
 pending_batch_ack = {}
 early_acked_mids = set()
@@ -347,6 +361,96 @@ def _resolve_cert_pair(certs_dir):
     return root_ca, cert_map[prefix], key_map[prefix]
 
 
+def _publish_retained_qos1(topic, payload_str):
+    try:
+        paho = getattr(getattr(mqtt_client, "_mqtt_core", None), "_paho_client", None)
+        if paho is not None:
+            paho.publish(topic, payload_str, qos=1, retain=True)
+            return
+    except Exception:
+        pass
+    mqtt_client.publish(topic, payload_str, 1)
+
+
+def _save_config_atomic(delays_dict):
+    with config_file_lock:
+        cfg_copy = json.loads(json.dumps(app_config))
+        cfg_copy["ai_delays"] = {
+            "slouch_delay": delays_dict["slouch_delay"],
+            "drowsy_delay": delays_dict["drowsy_delay"],
+            "phone_delay": delays_dict["phone_delay"],
+        }
+        cfg_dir = os.path.dirname(CONFIG_FILE) or "."
+        fd, tmp_path = tempfile.mkstemp(dir=cfg_dir, prefix=".cfg_", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as tmp_f:
+                json.dump(cfg_copy, tmp_f, indent=4)
+            os.replace(tmp_path, CONFIG_FILE)
+            app_config["ai_delays"] = dict(cfg_copy["ai_delays"])
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
+
+
+def _publish_ai_delays_state():
+    if not aws_connected:
+        return
+    state_payload = json.dumps({
+        "device": app_config["device_id"],
+        "schemaVersion": 1,
+        "ai_delays": {
+            "slouch_delay": int(app_config["ai_delays"]["slouch_delay"]),
+            "drowsy_delay": int(app_config["ai_delays"]["drowsy_delay"]),
+            "phone_delay": int(app_config["ai_delays"]["phone_delay"]),
+        },
+        "ts": int(time.time()),
+    }, separators=(",", ":"))
+    _publish_retained_qos1(AWS_AI_DELAYS_STATE_TOPIC, state_payload)
+
+
+def _on_ai_delays_set_message(client, userdata, message):
+    try:
+        raw = message.payload.decode("utf-8")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return
+        if data.get("device") != app_config["device_id"]:
+            return
+        delays = data.get("ai_delays")
+        if not isinstance(delays, dict):
+            return
+        allowed_keys = ("slouch_delay", "drowsy_delay", "phone_delay")
+        if any(k not in allowed_keys for k in delays.keys()):
+            return
+
+        new_delays = dict(app_config["ai_delays"])
+        for k in allowed_keys:
+            if k in delays:
+                val = int(delays[k])
+                if val < 1 or val > 300:
+                    raise ValueError(f"{k} out of range 1..300")
+                new_delays[k] = val
+
+        _save_config_atomic(new_delays)
+        ai_delay_update_queue.put(new_delays)
+
+        ack_payload = json.dumps({
+            "device": app_config["device_id"],
+            "requestId": str(data.get("requestId", "")),
+            "status": "applied",
+            "schemaVersion": 1,
+            "ai_delays": new_delays,
+        }, separators=(",", ":"))
+        mqtt_client.publish(AWS_AI_DELAYS_ACK_TOPIC, ack_payload, 1)
+        _publish_ai_delays_state()
+    except Exception as exc:
+        print(f"[AWS AI DELAYS] Rejected invalid update: {exc}")
+
+
 def _try_connect_aws():
     global aws_connected, mqtt_configured, initial_connect_done
     if "YOUR_NEW" in str(AWS_ENDPOINT) or not AWS_ENDPOINT:
@@ -361,6 +465,11 @@ def _try_connect_aws():
     aws_connected = bool(ok)
     if aws_connected and not initial_connect_done:
         initial_connect_done = True
+        try:
+            mqtt_client.subscribe(AWS_AI_DELAYS_SET_TOPIC, 1, _on_ai_delays_set_message)
+            _publish_ai_delays_state()
+        except Exception as exc:
+            print(f"[AWS AI DELAYS] Subscribe warning: {exc}")
         print("[AWS] Connected to IoT Core.")
     return aws_connected
 

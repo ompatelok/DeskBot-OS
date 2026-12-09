@@ -646,4 +646,29 @@ class FirmwareContractSyncTest {
         // Re-posted 66s later -> allowed and expired entry pruned
         assertFalse(NotificationBridgePolicy.isWithinRepeatCooldown(key, 166_000L, recent))
     }
+
+    @Test
+    fun testAnalyticsSyncHelper_utcNormalizationAndAiDelaysPayload() {
+        val msFromSec = AnalyticsSyncHelper.normalizeUtcTimestampMs(1_800_000_000L)
+        assertEquals(1_800_000_000_000L, msFromSec)
+
+        val msFromStr = AnalyticsSyncHelper.normalizeUtcTimestampMs("2026-12-09 10:30:00")
+        assertTrue(msFromStr > 1_700_000_000_000L)
+
+        val payload = AnalyticsSyncHelper.buildAiDelaysSetPayload(
+            deviceId = "DeskBot_Unit_01",
+            requestId = "req-123",
+            slouchDelay = 0, // clamped to 1
+            drowsyDelay = 3,
+            phoneDelay = 999 // clamped to 300
+        )
+        val json = JSONObject(payload)
+        assertEquals("DeskBot_Unit_01", json.getString("device"))
+        assertEquals("req-123", json.getString("requestId"))
+        assertEquals(1, json.getInt("schemaVersion"))
+        val delays = json.getJSONObject("ai_delays")
+        assertEquals(1, delays.getInt("slouch_delay"))
+        assertEquals(3, delays.getInt("drowsy_delay"))
+        assertEquals(300, delays.getInt("phone_delay"))
+    }
 }

@@ -23,6 +23,14 @@ class DataRetentionWorker(appContext: Context, params: WorkerParameters) : Corou
             val db = DeskBotDatabase.getDatabase(applicationContext)
             val postureDao = db.postureDao()
             val rollupDao = db.postureRollupDao()
+            val aiSessionLogDao = db.aiSessionLogDao()
+
+            // Retain AI analytics for 45 days; pending_operations are never purged until synced
+            val aiCutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(45)
+            val purgedAiCount = aiSessionLogDao.deleteOlderThan(aiCutoff)
+            if (purgedAiCount > 0) {
+                Log.i(TAG, "Purged $purgedAiCount ai_session_logs older than 45 days.")
+            }
 
             val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(14)
             val oldLogs = postureDao.getLogsOlderThan(cutoff)

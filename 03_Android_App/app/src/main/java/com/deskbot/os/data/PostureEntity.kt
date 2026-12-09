@@ -8,5 +8,7 @@ data class PostureEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val timestamp: Long,
     val state: String,
-    val focusScore: Int
+    val focusScore: Int,
+    val profileId: String = "default",
+    val isSample: Boolean = false
 )

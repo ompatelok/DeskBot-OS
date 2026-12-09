@@ -2,8 +2,10 @@ package com.deskbot.os.util
 
 import android.content.Context
 import android.util.Log
+import com.deskbot.os.BuildConfig
 import com.deskbot.os.data.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
@@ -13,9 +15,32 @@ import kotlin.random.Random
 object SampleDataSeeder {
 
     private const val TAG = "SampleDataSeeder"
-    private const val PREFS_KEY = "deskbot_demo_seed_v2"
+    private const val PREFS_KEY = "deskbot_demo_seed_v3_once"
+
+    suspend fun seedOneMonthHistoryIfDebugEmpty(context: Context, database: DeskBotDatabase) = withContext(Dispatchers.IO) {
+        if (!BuildConfig.DEBUG) {
+            return@withContext
+        }
+        val prefs = context.getSharedPreferences("deskbot_seed_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean(PREFS_KEY, false)) {
+            return@withContext
+        }
+
+        val summaryDao = database.dailySummaryDao()
+        val postureDao = database.postureDao()
+        val existingSummaries = summaryDao.getRecentSummaries(1).first()
+        val existingLogs = postureDao.getAllLogs().first()
+        if (existingSummaries.isNotEmpty() || existingLogs.isNotEmpty()) {
+            prefs.edit().putBoolean(PREFS_KEY, true).apply()
+            return@withContext
+        }
+        seedOneMonthHistory(context, database, force = false)
+    }
 
     suspend fun seedOneMonthHistory(context: Context, database: DeskBotDatabase, force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!BuildConfig.DEBUG && !force) {
+            return@withContext
+        }
         val prefs = context.getSharedPreferences("deskbot_seed_prefs", Context.MODE_PRIVATE)
         if (!force && prefs.getBoolean(PREFS_KEY, false)) {
             Log.d(TAG, "Sample data already seeded, skipping.")
@@ -63,7 +88,8 @@ object SampleDataSeeder {
                     waterCompliancePercent = waterCompliance.coerceIn(60, 100),
                     goodPostureMinutes = goodMinutes,
                     suggestions = suggestions,
-                    computedTimestamp = cal.timeInMillis
+                    computedTimestamp = cal.timeInMillis,
+                    isSample = true
                 )
                 summaryDao.insertSummary(summary)
             }
@@ -80,7 +106,8 @@ object SampleDataSeeder {
                     PostureEntity(
                         timestamp = sampleTime,
                         state = state,
-                        focusScore = score.coerceIn(60, 100)
+                        focusScore = score.coerceIn(60, 100),
+                        isSample = true
                     )
                 )
             }

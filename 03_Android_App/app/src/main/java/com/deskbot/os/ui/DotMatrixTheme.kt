@@ -42,19 +42,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 object DotMatrixColors {
-    val Bg = Color(0xFF000000)
-    val Card = Color(0xFF0B0D10)
-    val Raised = Color(0xFF12151A)
-    val Hairline = Color(0xFF23272E)
-    val HairlineStrong = Color(0xFF3A404A)
+    val Bg = Color(0xFF0A0D11)
+    val Card = Color(0xFF10151B)
+    val Raised = Color(0xFF151C24)
+    val Hairline = Color(0xFF1E2630)
+    val HairlineStrong = Color(0xFF2B3644)
     val TextPrimary = Color(0xFFEDEFF2)
-    val TextSecondary = Color(0xFF8B93A0)
+    val TextSecondary = Color(0xFF9AA6B2)
+    val TextInactive = Color(0xFF8793A0)
     val Accent = Color(0xFF00F0FF)
+    val AccentBorder = Color(0x4000F0FF) // 25% #00F0FF hairline
     val AccentTint = Color(0xFF0A3B40)
     val OnAccent = Color(0xFF001417)
     val Ok = Color(0xFFA3E635)
     val Warn = Color(0xFFFBBF24)
-    val Bad = Color(0xFFF87171)
+    val Bad = Color(0xFFFF6B6B)
     val OfflineTint = Color(0xFF5B6270)
     val OledLit = Color(0xFFEAF6FF)
 }
@@ -67,9 +69,9 @@ object DotMatrixSpacing {
     val ListRowHeight = 56.dp
     val ChipHeight = 32.dp
     val PrimaryButtonHeight = 52.dp
-    val CardRadius = 20.dp
+    val CardRadius = 14.dp
     val SheetRadius = 28.dp
-    val OledBezelRadius = 12.dp
+    val OledBezelRadius = 6.dp
 }
 
 object DotMatrixType {

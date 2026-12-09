@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.deskbot.os.AiDelaysSnapshot
 import com.deskbot.os.ConnectionState
 import com.deskbot.os.DeviceHeartbeat
 import com.deskbot.os.data.AllowlistMode
@@ -356,224 +357,437 @@ fun SettingsBottomSheet(
     deviceHeartbeat: DeviceHeartbeat? = null,
     onTriggerOta: () -> Unit = {},
     showPixelGrid: Boolean = false,
-    onTogglePixelGrid: (Boolean) -> Unit = {}
+    onTogglePixelGrid: (Boolean) -> Unit = {},
+    aiDelaysState: AiDelaysSnapshot = AiDelaysSnapshot(),
+    onApplyAiDelays: (slouch: Int, drowsy: Int, phone: Int) -> Unit = { _, _, _ -> }
 ) {
     var highContrast by remember { mutableStateOf(false) }
+    var expandAi by remember { mutableStateOf(true) }
+    var expandReminders by remember { mutableStateOf(false) }
+    var expandDevice by remember { mutableStateOf(false) }
+    var expandSystem by remember { mutableStateOf(false) }
+    var showOtaPreview by remember { mutableStateOf(false) }
+    var showOtaConfirmDialog by remember { mutableStateOf(false) }
+
+    var draftSlouch by remember(aiDelaysState.slouchDelay) { mutableStateOf(aiDelaysState.slouchDelay) }
+    var draftDrowsy by remember(aiDelaysState.drowsyDelay) { mutableStateOf(aiDelaysState.drowsyDelay) }
+    var draftPhone by remember(aiDelaysState.phoneDelay) { mutableStateOf(aiDelaysState.phoneDelay) }
+    val hasDelayDraft = draftSlouch != aiDelaysState.slouchDelay ||
+        draftDrowsy != aiDelaysState.drowsyDelay ||
+        draftPhone != aiDelaysState.phoneDelay
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = DotMatrixColors.Raised,
         shape = RoundedCornerShape(topStart = DotMatrixSpacing.SheetRadius, topEnd = DotMatrixSpacing.SheetRadius)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxHeight(0.92f)
         ) {
-            Text("HARDWARE & WELLNESS SETTINGS", style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.Accent))
-
-            DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("20-20-20 EYE BREAK", style = DotMatrixType.RowMeta)
-                    Text("${reminderSettings.eyeIntervalMin}m", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Accent))
-                }
-                Slider(
-                    value = reminderSettings.eyeIntervalMin.toFloat(),
-                    onValueChange = { onUpdateEyeInterval(it.toInt()) },
-                    valueRange = 10f..60f,
-                    steps = 9,
-                    colors = SliderDefaults.colors(
-                        thumbColor = DotMatrixColors.Accent,
-                        activeTrackColor = DotMatrixColors.Accent
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("HYDRATION REMINDER", style = DotMatrixType.RowMeta)
-                    Text("${reminderSettings.waterIntervalMin}m", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Ok))
-                }
-                Slider(
-                    value = reminderSettings.waterIntervalMin.toFloat(),
-                    onValueChange = { onUpdateWaterInterval(it.toInt()) },
-                    valueRange = 15f..120f,
-                    steps = 6,
-                    colors = SliderDefaults.colors(
-                        thumbColor = DotMatrixColors.Ok,
-                        activeTrackColor = DotMatrixColors.Ok
-                    )
+            // 56dp Title Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("SETTINGS", style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.Accent))
+                Text(
+                    text = "CLOSE",
+                    style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.TextSecondary),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onDismiss() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
+            HorizontalDivider(color = DotMatrixColors.Hairline)
 
-            DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("HARDWARE BUZZER", style = DotMatrixType.RowTitle)
-                    Switch(
-                        checked = reminderSettings.buzzerEnabled,
-                        onCheckedChange = onToggleBuzzer,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = DotMatrixColors.OnAccent,
-                            checkedTrackColor = DotMatrixColors.Accent
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 1. AI DETECTION (expanded first)
+                DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandAi = !expandAi },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("AI DETECTION", style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.Accent))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            DotMatrixChip(
+                                text = if (aiDelaysState.pcOnline) "PC ONLINE" else "PC OFFLINE",
+                                textColor = if (aiDelaysState.pcOnline) DotMatrixColors.Ok else DotMatrixColors.OfflineTint,
+                                borderColor = if (aiDelaysState.pcOnline) DotMatrixColors.Ok.copy(alpha = 0.5f) else DotMatrixColors.Hairline
+                            )
+                            Text(if (expandAi) "−" else "+", style = DotMatrixType.RowTitle)
+                        }
+                    }
+
+                    if (expandAi) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        AiDelayStepperRow("SLOUCH DELAY", draftSlouch) { draftSlouch = it }
+                        HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                        AiDelayStepperRow("DROWSY DELAY", draftDrowsy) { draftDrowsy = it }
+                        HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                        AiDelayStepperRow("PHONE DELAY", draftPhone) { draftPhone = it }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "STATUS: ${aiDelaysState.syncStatus}",
+                            style = DotMatrixType.RowMeta
                         )
-                    )
+                    }
                 }
 
-                HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                // 2. REMINDERS
+                DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandReminders = !expandReminders },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("REMINDERS", style = DotMatrixType.SectionTitle)
+                        Text(if (expandReminders) "−" else "+", style = DotMatrixType.RowTitle)
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("DO NOT DISTURB (DND)", style = DotMatrixType.RowTitle)
-                    Switch(
-                        checked = isDndActive,
-                        onCheckedChange = onToggleDnd,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = DotMatrixColors.OnAccent,
-                            checkedTrackColor = DotMatrixColors.Accent
+                    if (expandReminders) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("20-20-20 EYE BREAK", style = DotMatrixType.RowMeta)
+                            Text("${reminderSettings.eyeIntervalMin}m", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Accent))
+                        }
+                        Slider(
+                            value = reminderSettings.eyeIntervalMin.toFloat(),
+                            onValueChange = { onUpdateEyeInterval(it.toInt()) },
+                            valueRange = 10f..60f,
+                            steps = 9,
+                            colors = SliderDefaults.colors(
+                                thumbColor = DotMatrixColors.Accent,
+                                activeTrackColor = DotMatrixColors.Accent
+                            )
                         )
-                    )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("HYDRATION REMINDER", style = DotMatrixType.RowMeta)
+                            Text("${reminderSettings.waterIntervalMin}m", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Ok))
+                        }
+                        Slider(
+                            value = reminderSettings.waterIntervalMin.toFloat(),
+                            onValueChange = { onUpdateWaterInterval(it.toInt()) },
+                            valueRange = 15f..120f,
+                            steps = 6,
+                            colors = SliderDefaults.colors(
+                                thumbColor = DotMatrixColors.Ok,
+                                activeTrackColor = DotMatrixColors.Ok
+                            )
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(30, 45, 60).forEach { preset ->
+                                DotMatrixChip(
+                                    text = "${preset}m",
+                                    textColor = if (reminderSettings.waterIntervalMin == preset) DotMatrixColors.Ok else DotMatrixColors.TextSecondary,
+                                    borderColor = if (reminderSettings.waterIntervalMin == preset) DotMatrixColors.Ok.copy(alpha = 0.5f) else DotMatrixColors.Hairline,
+                                    onClick = { onUpdateWaterInterval(preset) }
+                                )
+                            }
+                        }
+                    }
                 }
 
-                HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                // 3. DEVICE
+                DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandDevice = !expandDevice },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("DEVICE & OTA", style = DotMatrixType.SectionTitle)
+                        Text(if (expandDevice) "−" else "+", style = DotMatrixType.RowTitle)
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("HIGH OLED CONTRAST", style = DotMatrixType.RowTitle)
-                    Switch(
-                        checked = highContrast,
-                        onCheckedChange = {
+                    if (expandDevice) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SettingsToggleRow64("HARDWARE BUZZER", reminderSettings.buzzerEnabled, onToggleBuzzer)
+                        HorizontalDivider(color = DotMatrixColors.Hairline)
+                        SettingsToggleRow64("DO NOT DISTURB (DND)", isDndActive, onToggleDnd)
+                        HorizontalDivider(color = DotMatrixColors.Hairline)
+                        SettingsToggleRow64("HIGH OLED CONTRAST", highContrast) {
                             highContrast = it
                             onToggleContrast(it)
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = DotMatrixColors.OnAccent,
-                            checkedTrackColor = DotMatrixColors.Accent
-                        )
-                    )
+                        }
+                        HorizontalDivider(color = DotMatrixColors.Hairline)
+                        SettingsToggleRow64("OLED PIXEL GRID OVERLAY", showPixelGrid, onTogglePixelGrid)
+                        HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("FIRMWARE", style = DotMatrixType.RowMeta)
+                            Text("v${deviceHeartbeat?.fwVersion ?: "4.5"}", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Accent))
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("BATTERY (2000 mAh)", style = DotMatrixType.RowMeta)
+                            val batText = if (deviceHeartbeat?.batCalibrated == true && (deviceHeartbeat?.batteryPct ?: -1) >= 0) {
+                                "${deviceHeartbeat?.batteryPct}%"
+                            } else {
+                                "-- · NOT CALIBRATED"
+                            }
+                            Text(batText, style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.TextSecondary))
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("DEVICE IP (LAN)", style = DotMatrixType.RowMeta)
+                            Text(deviceHeartbeat?.deviceIp?.ifEmpty { "OFFLINE" } ?: "OFFLINE", style = DotMatrixType.RowTitle)
+                        }
+
+                        val otaActive = deviceHeartbeat?.otaState == "active"
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showOtaPreview = !showOtaPreview },
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("OTA OLED PREVIEW", style = DotMatrixType.RowMeta)
+                            Text(
+                                text = if (otaActive || showOtaPreview) "HIDE" else "SHOW",
+                                style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent)
+                            )
+                        }
+
+                        if (otaActive || showOtaPreview) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OledPreviewCard(
+                                screen = OledPreviewScreen.OTA,
+                                otaState = deviceHeartbeat?.otaState ?: "idle",
+                                otaProgress = 100,
+                                otaVersion = deviceHeartbeat?.fwVersion ?: "4.5",
+                                deviceIp = deviceHeartbeat?.deviceIp ?: "OFFLINE",
+                                isOnline = true,
+                                showHeaderMeta = false,
+                                showPixelGrid = showPixelGrid
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { showOtaConfirmDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(DotMatrixSpacing.PrimaryButtonHeight),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, DotMatrixColors.Bad.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                text = "TRIGGER OTA UPDATE WINDOW (10M)",
+                                style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Bad)
+                            )
+                        }
+                    }
                 }
 
-                HorizontalDivider(color = DotMatrixColors.Hairline, modifier = Modifier.padding(vertical = 8.dp))
+                // 4. SYSTEM
+                DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandSystem = !expandSystem },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("SYSTEM", style = DotMatrixType.SectionTitle)
+                        Text(if (expandSystem) "−" else "+", style = DotMatrixType.RowTitle)
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("OLED PIXEL GRID OVERLAY", style = DotMatrixType.RowTitle)
-                    Switch(
-                        checked = showPixelGrid,
-                        onCheckedChange = onTogglePixelGrid,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = DotMatrixColors.OnAccent,
-                            checkedTrackColor = DotMatrixColors.Accent
-                        )
-                    )
+                    if (expandSystem) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onRedoSetup()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(DotMatrixSpacing.PrimaryButtonHeight),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, DotMatrixColors.AccentBorder)
+                        ) {
+                            Text("REDO SETUP", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent))
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenPrivacyPolicy()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(DotMatrixSpacing.PrimaryButtonHeight),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, DotMatrixColors.HairlineStrong)
+                        ) {
+                            Text("PRIVACY POLICY & DISCLOSURE", style = DotMatrixType.ChipLabel)
+                        }
+                    }
                 }
+
+                Spacer(modifier = Modifier.height(16.dp))
             }
 
-            Text("DEVICE DIAGNOSTICS & OTA", style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.Accent))
-
-            DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("FIRMWARE VERSION", style = DotMatrixType.RowMeta)
-                    Text("v${deviceHeartbeat?.fwVersion ?: "4.5"}", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Accent))
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("BATTERY TELEMETRY", style = DotMatrixType.RowMeta)
-                    val batText = if (deviceHeartbeat?.batCalibrated == true && (deviceHeartbeat?.batteryPct ?: -1) >= 0) {
-                        "${deviceHeartbeat?.batteryPct}%"
-                    } else {
-                        "-- (A0 not wired yet)"
-                    }
-                    Text(batText, style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.TextSecondary))
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("DEVICE IP (LAN)", style = DotMatrixType.RowMeta)
-                    Text(deviceHeartbeat?.deviceIp?.ifEmpty { "OFFLINE" } ?: "OFFLINE", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.TextPrimary))
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("OTA UPDATE WINDOW", style = DotMatrixType.RowMeta)
-                    val otaActive = deviceHeartbeat?.otaState == "active"
-                    Text(
-                        if (otaActive) "LISTENING (10m window)" else "IDLE",
-                        style = DotMatrixType.RowTitle.copy(color = if (otaActive) DotMatrixColors.Ok else DotMatrixColors.Warn)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OledPreviewCard(
-                    screen = OledPreviewScreen.OTA,
-                    otaState = deviceHeartbeat?.otaState ?: "idle",
-                    otaProgress = 100,
-                    otaVersion = deviceHeartbeat?.fwVersion ?: "4.5",
-                    deviceIp = deviceHeartbeat?.deviceIp ?: "OFFLINE",
-                    isOnline = true,
-                    showHeaderMeta = false,
-                    showPixelGrid = showPixelGrid
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Button(
-                    onClick = onTriggerOta,
+            // Sticky APPLY TO PC / RESET draft bar when AI delays are edited
+            if (hasDelayDraft) {
+                HorizontalDivider(color = DotMatrixColors.Hairline)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(DotMatrixSpacing.PrimaryButtonHeight),
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DotMatrixColors.Accent,
-                        contentColor = DotMatrixColors.OnAccent
-                    )
+                        .background(DotMatrixColors.Card)
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("TRIGGER OTA UPDATE WINDOW (10 MIN)", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.OnAccent))
+                    OutlinedButton(
+                        onClick = {
+                            draftSlouch = aiDelaysState.slouchDelay
+                            draftDrowsy = aiDelaysState.drowsyDelay
+                            draftPhone = aiDelaysState.phoneDelay
+                        },
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, DotMatrixColors.HairlineStrong)
+                    ) {
+                        Text("RESET", style = DotMatrixType.ChipLabel)
+                    }
+                    Button(
+                        onClick = { onApplyAiDelays(draftSlouch, draftDrowsy, draftPhone) },
+                        modifier = Modifier.weight(2f).height(46.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DotMatrixColors.Accent,
+                            contentColor = DotMatrixColors.OnAccent
+                        )
+                    ) {
+                        Text("APPLY TO PC", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.OnAccent))
+                    }
                 }
             }
-
-            OutlinedButton(
-                onClick = {
-                    onDismiss()
-                    onRedoSetup()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(DotMatrixSpacing.PrimaryButtonHeight),
-                shape = CircleShape,
-                border = BorderStroke(1.dp, DotMatrixColors.Accent)
-            ) {
-                Text("REDO SETUP", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent))
-            }
-
-            OutlinedButton(
-                onClick = {
-                    onDismiss()
-                    onOpenPrivacyPolicy()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(DotMatrixSpacing.PrimaryButtonHeight),
-                shape = CircleShape,
-                border = BorderStroke(1.dp, DotMatrixColors.HairlineStrong)
-            ) {
-                Text("PRIVACY POLICY & DISCLOSURE", style = DotMatrixType.ChipLabel)
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showOtaConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showOtaConfirmDialog = false },
+            containerColor = DotMatrixColors.Raised,
+            title = { Text("OPEN 10M OTA WINDOW?", style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.Bad)) },
+            text = {
+                Text(
+                    "DeskBot will open ArduinoOTA on LAN for 10 minutes while preserving LittleFS tasks and timetable files.",
+                    style = DotMatrixType.BodySans
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showOtaConfirmDialog = false
+                        onTriggerOta()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = DotMatrixColors.Bad, contentColor = DotMatrixColors.OnAccent)
+                ) {
+                    Text("OPEN OTA", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.OnAccent))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showOtaConfirmDialog = false }) {
+                    Text("CANCEL", style = DotMatrixType.ChipLabel)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AiDelayStepperRow(
+    label: String,
+    valueSec: Int,
+    onChange: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = DotMatrixType.RowTitle)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(DotMatrixColors.Raised)
+                    .border(1.dp, DotMatrixColors.HairlineStrong, CircleShape)
+                    .clickable { onChange((valueSec - 1).coerceIn(1, 300)) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("−", style = DotMatrixType.RowTitle)
+            }
+            Text(
+                text = "${valueSec}s",
+                style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Accent)
+            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(DotMatrixColors.Raised)
+                    .border(1.dp, DotMatrixColors.HairlineStrong, CircleShape)
+                    .clickable { onChange((valueSec + 1).coerceIn(1, 300)) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("+", style = DotMatrixType.RowTitle)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow64(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(64.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = DotMatrixType.RowTitle)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = DotMatrixColors.OnAccent,
+                checkedTrackColor = DotMatrixColors.Accent
+            )
+        )
     }
 }

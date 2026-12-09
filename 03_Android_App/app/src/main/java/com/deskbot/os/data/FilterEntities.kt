@@ -19,7 +19,8 @@ data class SelectedConversation(
     val isEnabled: Boolean = true,
     val isMuted: Boolean = false,
     val hidePreview: Boolean = false,
-    val isGroup: Boolean = false
+    val isGroup: Boolean = false,
+    val profileId: String = "default"
 )
 
 @Entity(tableName = "discovered_conversations")

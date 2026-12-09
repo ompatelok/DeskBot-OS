@@ -608,7 +608,7 @@ fun BridgeScreen(
                         visible = addBtnVisible,
                         enter = if (reducedMotion) fadeIn(tween(150)) else fadeIn(tween(220))
                     ) {
-                        Button(
+                        OutlinedButton(
                             onClick = {
                                 editingRule = null
                                 prefillTitle = ""
@@ -619,9 +619,10 @@ fun BridgeScreen(
                                 .fillMaxWidth()
                                 .height(DotMatrixSpacing.PrimaryButtonHeight),
                             shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = DotMatrixColors.Accent,
-                                contentColor = DotMatrixColors.OnAccent
+                            border = BorderStroke(1.dp, DotMatrixColors.AccentBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = DotMatrixColors.Card,
+                                contentColor = DotMatrixColors.Accent
                             )
                         ) {
                             Icon(
@@ -632,7 +633,7 @@ fun BridgeScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "ADD RULE / NICKNAME",
-                                style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.OnAccent)
+                                style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent)
                             )
                         }
                     }
@@ -642,12 +643,27 @@ fun BridgeScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // --- OLED Test Sender Card ---
+        // --- Expandable Tools: OLED Test Sender ---
+        var showTestTools by remember { mutableStateOf(false) }
         val sanitizedTestSender = remember(testSender) { AsciiSanitizer.sanitizeSender(testSender).take(15) }
         val sanitizedTestMsg = remember(testMsg) { AsciiSanitizer.sanitizeMessage(testMsg).take(38) }
 
         DotMatrixCard {
-            Text("OLED TEST SENDER", style = DotMatrixType.SectionTitle)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showTestTools = !showTestTools },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("TOOLS · OLED TEST SENDER", style = DotMatrixType.SectionTitle)
+                Text(
+                    text = if (showTestTools) "HIDE" else "EXPAND",
+                    style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent)
+                )
+            }
+            AnimatedVisibility(visible = showTestTools) {
+                Column {
             Spacer(modifier = Modifier.height(12.dp))
 
             // Sender field
@@ -729,6 +745,8 @@ fun BridgeScreen(
                         color = if (!isOnline) DotMatrixColors.TextSecondary else DotMatrixColors.Accent
                     )
                 )
+            }
+                }
             }
         }
 
@@ -1074,12 +1092,44 @@ private fun AllowedChatRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            DotMatrixChip(
-                text = if (rule.hidePreview) "HIDE" else "SHOW",
-                textColor = if (rule.hidePreview) DotMatrixColors.Warn else DotMatrixColors.TextSecondary,
-                borderColor = if (rule.hidePreview) DotMatrixColors.Warn.copy(alpha = 0.5f) else DotMatrixColors.Hairline,
-                onClick = { onToggleHidePreview(!rule.hidePreview) }
-            )
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(DotMatrixColors.Raised)
+                    .border(
+                        1.dp,
+                        if (rule.hidePreview) DotMatrixColors.Warn.copy(alpha = 0.6f) else DotMatrixColors.Hairline,
+                        CircleShape
+                    )
+                    .clickable { onToggleHidePreview(!rule.hidePreview) },
+                contentAlignment = Alignment.Center
+            ) {
+                val eyeColor = if (rule.hidePreview) DotMatrixColors.Warn else DotMatrixColors.TextSecondary
+                androidx.compose.foundation.Canvas(modifier = Modifier.size(16.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    drawOval(
+                        color = eyeColor,
+                        topLeft = androidx.compose.ui.geometry.Offset(w * 0.1f, h * 0.25f),
+                        size = androidx.compose.ui.geometry.Size(w * 0.8f, h * 0.5f),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx())
+                    )
+                    drawCircle(
+                        color = eyeColor,
+                        radius = w * 0.14f,
+                        center = androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.5f)
+                    )
+                    if (rule.hidePreview) {
+                        drawLine(
+                            color = DotMatrixColors.Warn,
+                            start = androidx.compose.ui.geometry.Offset(w * 0.15f, h * 0.85f),
+                            end = androidx.compose.ui.geometry.Offset(w * 0.85f, h * 0.15f),
+                            strokeWidth = 1.6.dp.toPx()
+                        )
+                    }
+                }
+            }
 
             Switch(
                 checked = rule.isEnabled,

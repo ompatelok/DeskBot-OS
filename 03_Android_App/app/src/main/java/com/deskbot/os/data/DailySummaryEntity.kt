@@ -17,7 +17,9 @@ data class DailySummaryEntity(
     val waterCompliancePercent: Int,
     val goodPostureMinutes: Int,
     val suggestions: String,
-    val computedTimestamp: Long = System.currentTimeMillis()
+    val computedTimestamp: Long = System.currentTimeMillis(),
+    val profileId: String = "default",
+    val isSample: Boolean = false
 )
 
 @Dao

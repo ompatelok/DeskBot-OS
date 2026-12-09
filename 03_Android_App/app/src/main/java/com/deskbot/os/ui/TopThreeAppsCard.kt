@@ -257,36 +257,54 @@ fun TopThreeAppsDotMatrixCard(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        if (!hasUsagePermission) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        if (!hasUsagePermission || !Settings.canDrawOverlays(context)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(DotMatrixColors.Raised)
+                    .border(1.dp, DotMatrixColors.Warn.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .clickable {
+                        if (!hasUsagePermission) {
+                            showUsageDisclosure = true
+                        } else {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            )
+                            context.startActivity(intent)
+                        }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Grant Usage Access to track today's top 3 distraction apps",
-                    style = DotMatrixType.RowMeta
-                )
-                Button(
-                    onClick = { showUsageDisclosure = true },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DotMatrixColors.Accent,
-                        contentColor = DotMatrixColors.OnAccent
-                    )
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "GRANT ACCESS",
-                        style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.OnAccent)
+                        text = "PERMISSIONS NEEDED ->",
+                        style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Warn)
+                    )
+                    Text(
+                        text = if (!hasUsagePermission) {
+                            "Grant Usage Access to rank top 3 apps"
+                        } else {
+                            "Grant Display Overlay for cross-app breathing breaks"
+                        },
+                        style = DotMatrixType.RowMeta
                     )
                 }
             }
-        } else if (topApps.isEmpty()) {
+            if (!hasUsagePermission) {
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+        }
+
+        if (hasUsagePermission && topApps.isEmpty()) {
             Text(
                 text = "Compiling device application telemetry...",
                 style = DotMatrixType.RowMeta
             )
-        } else {
+        } else if (hasUsagePermission) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 topApps.forEachIndexed { index, app ->
                     val totalMinutes = (app.usageMillis / (1000L * 60L)).toInt()
@@ -341,52 +359,16 @@ fun TopThreeAppsDotMatrixCard(
                             )
                         }
 
-                        LinearProgressIndicator(
-                            progress = {
-                                (totalMinutes.toFloat() / app.targetLimitMinutes.coerceAtLeast(1).toFloat())
-                                    .coerceIn(0f, 1f)
-                            },
+                        val filledSegments = ((totalMinutes.toFloat() / app.targetLimitMinutes.coerceAtLeast(1).toFloat()) * 20f)
+                            .toInt()
+                            .coerceIn(0, 20)
+                        DotSegmentedBar(
+                            filledCount = filledSegments,
+                            totalCount = 20,
+                            fillColor = rankColor,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape),
-                            color = rankColor,
-                            trackColor = DotMatrixColors.Raised
-                        )
-                    }
-                }
-
-                if (!Settings.canDrawOverlays(context)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(DotMatrixColors.Raised)
-                            .border(1.dp, DotMatrixColors.Warn.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-                            .clickable {
-                                val intent = Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}")
-                                )
-                                context.startActivity(intent)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "DISPLAY OVERLAY REQUIRED",
-                                style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Warn)
-                            )
-                            Text(
-                                text = "Needed for 60s breathing break takeover",
-                                style = DotMatrixType.RowMeta
-                            )
-                        }
-                        Text(
-                            text = "ENABLE ->",
-                            style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Warn)
+                                .height(5.dp)
                         )
                     }
                 }

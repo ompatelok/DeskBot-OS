@@ -431,7 +431,7 @@ fun OverlayBreathingContent(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "MINDFUL PAUSE // DESKBOT OS",
+                        text = "DESKBOT OS // RESET",
                         style = DotMatrixType.SectionTitle.copy(color = DotMatrixColors.Accent)
                     )
                     Text(
@@ -562,23 +562,35 @@ fun OverlayBreathingContent(
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    modifier = Modifier.widthIn(max = 104.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                     Text(
-                        text = if (tickState.isComplete) "COMPLETE" else tickState.phase.label,
-                        fontSize = 20.sp,
+                        text = if (tickState.isComplete) "DONE" else tickState.phase.label,
+                        fontSize = 16.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Black,
-                        color = DotMatrixColors.TextPrimary
+                        color = DotMatrixColors.TextPrimary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
+                    if (!tickState.isComplete) {
+                        Text(
+                            text = "${tickState.phaseSecondsLeft}s",
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = DotMatrixColors.Accent,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
                     Text(
-                        text = if (tickState.isComplete) {
-                            "Mindful reset finished"
-                        } else {
-                            "${tickState.phaseSecondsLeft}s · ${tickState.phase.cue}"
-                        },
-                        fontSize = 10.sp,
+                        text = if (tickState.isComplete) "Reset complete" else tickState.phase.cue,
+                        fontSize = 9.sp,
                         fontFamily = FontFamily.Monospace,
-                        color = DotMatrixColors.TextSecondary
+                        color = DotMatrixColors.TextSecondary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 2
                     )
                 }
             }

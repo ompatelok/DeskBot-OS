@@ -41,6 +41,15 @@ interface FilterDao {
     @Query("UPDATE selected_conversations SET isMuted = :isMuted, isEnabled = :isEnabled WHERE id = :id")
     suspend fun updateMuted(id: Long, isMuted: Boolean, isEnabled: Boolean = !isMuted)
 
+    @Query("SELECT * FROM selected_conversations WHERE appPackage IN (:packages) AND profileId = :profileId")
+    suspend fun getAllConversationsSyncForProfile(packages: List<String>, profileId: String): List<SelectedConversation>
+
+    @Query("SELECT * FROM selected_conversations WHERE appPackage IN (:packages) AND profileId = :profileId ORDER BY isMuted ASC, conversationTitle ASC")
+    fun getAllConversationsForPackagesAndProfile(packages: List<String>, profileId: String): Flow<List<SelectedConversation>>
+
+    @Query("DELETE FROM selected_conversations WHERE profileId = :profileId")
+    suspend fun clearSelectedConversationsForProfile(profileId: String)
+
     @Query("DELETE FROM selected_conversations")
     suspend fun clearAllSelectedConversations()
 

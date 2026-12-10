@@ -383,6 +383,8 @@ fun MainAppContainer(
     val transportLabel by mqttManager.transportLabel.collectAsState()
     val transportLatencyMs by mqttManager.transportLatencyMs.collectAsState()
     val aiDelaysState by mqttManager.aiDelaysState.collectAsState()
+    val otaStatusState by mqttManager.otaStatusState.collectAsState()
+    val hudState by mqttManager.hudState.collectAsState()
     var showPixelGrid by remember { mutableStateOf(false) }
 
     val profileDao = database.profileDao()
@@ -896,6 +898,12 @@ fun MainAppContainer(
                             onApplyAiDelays = { slouch, drowsy, phone ->
                                 mqttManager.publishAiDelaysSet(slouch, drowsy, phone)
                                 Toast.makeText(context, "Sending AI delays to PC...", Toast.LENGTH_SHORT).show()
+                            },
+                            otaStatusState = otaStatusState,
+                            hudState = hudState,
+                            onTriggerHudUpdate = {
+                                mqttManager.triggerHudUpdate()
+                                Toast.makeText(context, "PC HUD update command sent", Toast.LENGTH_SHORT).show()
                             }
                         )
                     }

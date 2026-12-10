@@ -5,6 +5,7 @@
 #include <ESP8266mDNS.h>
 #include <WiFiUdp.h>
 #include <ArduinoOTA.h>
+#include <ESP8266httpUpdate.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
 #include <Wire.h>
@@ -22,7 +23,7 @@
 // ==========================================
 // --- BUILD & POWER OPTIONS ---
 // ==========================================
-#define FW_VERSION            "4.5"
+#define FW_VERSION            "4.6"
 #define DEBUG_SERIAL          1
 #define USE_PERSISTENCE       1
 #define USE_MFL_PROBE         0
@@ -163,6 +164,8 @@ DSXQkUch52z9Jy2q1Zo8uX08YCZKqieF647ejf+jTWkKuim/irRs
 #define T_WATER_ACK "deskbot/device/water_ack"
 #define T_EVENTS    "deskbot/device/events"
 #define T_STATE     "deskbot/device/state"
+#define T_OTA_TRIGGER "deskbot/ota/trigger"
+#define T_OTA_STATUS  "deskbot/ota/status"
 
 // ==========================================
 // --- TIMING CONSTANTS ---
@@ -295,6 +298,25 @@ char          deviceIP[16] = "OFFLINE";
 char          resetReason[28] = "?";
 bool          rebootPending = false;
 unsigned long rebootAt = 0;
+unsigned long lastStatePublishedMs = 0;
+const char* otaStatusStr(OtaState s) {
+  switch (s) {
+    case OTA_STATE_WINDOW_OPEN: return "window_open";
+    case OTA_STATE_UPDATING:    return "downloading";
+    case OTA_STATE_SUCCESS:     return "rebooting";
+    case OTA_STATE_ERROR:       return "error";
+    default:                    return "idle";
+  }
+}
+bool isUsbPowerPresent() {
+  // When A0 battery sensing is uncalibrated/disabled, DeskBot operates on USB bench power.
+  // Once BATTERY_ADC_CALIBRATED is enabled on PCB, wire VBUS_SENSE or check >= 4.15V / USB flag.
+  return !BATTERY_ADC_CALIBRATED || !BATTERY_ADC_ENABLED;
+}
+bool isOtaPowerSafe() {
+  if (!BATTERY_ADC_CALIBRATED) return isUsbPowerPresent();
+  return isUsbPowerPresent() || (batteryPct >= 30);
+}
 
 bool          cfgDirty = false, fsReady = false;
 unsigned long cfgSaveAt = 0;
@@ -667,23 +689,44 @@ void flushEvents() {
   }
 }
 
-void publishState() {
+void publishState(bool force = false) {
   if (!client.connected()) return;
-  char buf[288];
+  unsigned long now = millis();
+  if (!force && lastStatePublishedMs != 0 && (now - lastStatePublishedMs) < 2000UL) {
+    return; // Rate-limit routine state broadcasts
+  }
+  lastStatePublishedMs = now;
+  char buf[352];
   snprintf(buf, sizeof(buf),
-           "{\"v\":1,\"online\":true,\"fw\":\"%s\",\"bat\":%d,\"batCalibrated\":%s,\"dnd\":%s,\"buzzer\":%s,\"rssi\":%d,\"feed\":%s,\"heap\":%u,\"reset\":\"%s\",\"ota\":\"%s\",\"ip\":\"%s\"}",
+           "{\"v\":1,\"online\":true,\"fw\":\"%s\",\"bat\":%d,\"batCalibrated\":%s,\"usb\":%s,\"dnd\":%s,\"buzzer\":%s,\"rssi\":%d,\"feed\":%s,\"heap\":%u,\"reset\":\"%s\",\"ota\":\"%s\",\"upd\":{\"s\":\"%s\",\"pct\":%d},\"ip\":\"%s\"}",
            FW_VERSION,
            BATTERY_ADC_CALIBRATED ? batteryPct : -1,
            BATTERY_ADC_CALIBRATED ? "true" : "false",
+           isUsbPowerPresent() ? "true" : "false",
            isDND ? "true" : "false",
            buzzerEnabled ? "true" : "false",
            (int)WiFi.RSSI(),
            feedFresh ? "true" : "false",
            (unsigned)ESP.getFreeHeap(),
            resetReason,
-           (otaBegun && !due(millis(), otaUntil)) ? "active" : "idle",
+           (otaBegun && !due(now, otaUntil)) ? "active" : "idle",
+           otaStatusStr(otaState),
+           otaProgressPct,
            deviceIP);
   client.publish(T_STATE, buf);
+}
+
+void publishOtaStatus(const char* requestId, const char* status, int pct, const char* err = "") {
+  if (!client.connected()) return;
+  char buf[224];
+  snprintf(buf, sizeof(buf),
+           "{\"requestId\":\"%s\",\"s\":\"%s\",\"pct\":%d,\"fw\":\"%s\",\"err\":\"%s\"}",
+           requestId ? requestId : "",
+           status,
+           pct,
+           FW_VERSION,
+           err ? err : "");
+  client.publish(T_OTA_STATUS, buf);
 }
 
 // ==========================================
@@ -878,18 +921,99 @@ void handleCommand(JsonDocument& doc, unsigned long now) {
   }
 }
 
+void handleOtaTrigger(JsonDocument& doc, unsigned long now) {
+  const char* reqId = doc["requestId"] | "";
+  const char* url = doc["url"] | "";
+  long ts = doc["ts"] | 0L;
+
+  if (!reqId[0] || strncmp(url, "https://", 8) != 0) {
+    publishOtaStatus(reqId, "error", 0, "invalid_request");
+    return;
+  }
+  if (timeSynced && ts > 0) {
+    long nowEpoch = (long)time(nullptr);
+    if (abs(nowEpoch - ts) > 120L) {
+      publishOtaStatus(reqId, "error", 0, "stale_request");
+      return;
+    }
+  }
+  if (!isOtaPowerSafe()) {
+    publishOtaStatus(reqId, "error", 0, "usb_or_battery_gate");
+    return;
+  }
+  if (ESP.getFlashChipRealSize() < 4194304UL || ESP.getFreeSketchSpace() < 327680UL) {
+    publishOtaStatus(reqId, "error", 0, "insufficient_flash");
+    return;
+  }
+
+  // Note: Standard ESP8266 eboot verifies MD5 before swapping flash banks, but does NOT
+  // provide automatic post-boot rollback if user application code hangs after reboot.
+  otaState = OTA_STATE_UPDATING;
+  otaProgressPct = 0;
+  publishOtaStatus(reqId, "downloading", 0);
+  publishState(true);
+  audioStop();
+
+  BearSSL::WiFiClientSecure httpsClient;
+  httpsClient.setTrustAnchors(&rootCA);
+  httpsClient.setBufferSizes(1024, 512);
+#ifdef OTA_SIGNING_PUBKEY
+  // When OTA_SIGNING_PUBKEY (RSA-2048/SHA-256) is defined in secrets.h, install signature verifier:
+  // static BearSSL::PublicKey otaPubKey(OTA_SIGNING_PUBKEY);
+  // static BearSSL::HashSHA256 otaHash;
+  // static BearSSL::SigningVerifier otaSign(&otaPubKey);
+  // Update.installSignature(&otaHash, &otaSign);
+#endif
+
+  unsigned long lastOledUpdate = 0;
+  ESPhttpUpdate.rebootOnUpdate(false);
+  ESPhttpUpdate.onProgress([&](int cur, int total) {
+    ESP.wdtFeed();
+    unsigned long m = millis();
+    if (m - lastOledUpdate < 120UL && cur < total) return; // 5-10 Hz OLED progress
+    lastOledUpdate = m;
+    otaProgressPct = (total > 0) ? (int)((unsigned long)cur * 100UL / (unsigned long)total) : 0;
+    display.clearDisplay();
+    drawHeader(F("OTA FIRMWARE UPDATE"));
+    display.setTextSize(1); display.setTextColor(WHITE);
+    display.setCursor(6, 18); display.print(F("HTTPS Pull..."));
+    display.setCursor(6, 28); display.print(F("Preserving LittleFS"));
+    display.drawRect(14, 40, 100, 9, WHITE);
+    int barW = (otaProgressPct * 96) / 100;
+    if (barW > 0) display.fillRect(16, 42, barW, 5, WHITE);
+    display.setCursor(48, 53); display.printf("%d%%", otaProgressPct);
+    display.display();
+  });
+
+  t_httpUpdate_return ret = ESPhttpUpdate.update(httpsClient, url);
+  if (ret == HTTP_UPDATE_OK) {
+    otaState = OTA_STATE_SUCCESS;
+    otaProgressPct = 100;
+    publishOtaStatus(reqId, "rebooting", 100);
+    publishState(true);
+    delay(300);
+    ESP.restart();
+  } else {
+    otaState = OTA_STATE_ERROR;
+    publishOtaStatus(reqId, "error", otaProgressPct, ESPhttpUpdate.getLastErrorString().c_str());
+    publishState(true);
+    otaErrorDisplayUntil = millis() + 4000UL;
+  }
+}
+
 void messageReceived(char* topic, byte* payload, unsigned int length) {
   JsonDocument doc;
   if (deserializeJson(doc, payload, length)) return;
   unsigned long now = millis();
 
-  if      (!strcmp(topic, T_POSTURE))   handlePosture(doc, now);
-  else if (!strcmp(topic, T_NOTIF))     handleNotification(doc, now);
-  else if (!strcmp(topic, T_DND))       { if (doc["dnd"].is<bool>()) setDND(doc["dnd"].as<bool>(), now); }
-  else if (!strcmp(topic, T_INTERVALS)) handleIntervals(doc, now);
-  else if (!strcmp(topic, T_TASKS))     handleTasks(doc, now);
-  else if (!strcmp(topic, T_TIMETABLE)) handleTimetable(doc, now);
-  else if (!strcmp(topic, T_CMD))       handleCommand(doc, now);
+  if      (!strcmp(topic, T_POSTURE))     handlePosture(doc, now);
+  else if (!strcmp(topic, T_NOTIF))       handleNotification(doc, now);
+  else if (!strcmp(topic, T_DND))         { if (doc["dnd"].is<bool>()) setDND(doc["dnd"].as<bool>(), now); }
+  else if (!strcmp(topic, T_INTERVALS))   handleIntervals(doc, now);
+  else if (!strcmp(topic, T_TASKS))       handleTasks(doc, now);
+  else if (!strcmp(topic, T_TIMETABLE))   handleTimetable(doc, now);
+  else if (!strcmp(topic, T_CMD))         handleCommand(doc, now);
+  else if (!strcmp(topic, T_OTA_TRIGGER)) handleOtaTrigger(doc, now);
 }
 
 void pollLanUdp(unsigned long now) {
@@ -1019,13 +1143,13 @@ void openOtaWindow(unsigned long now) {
   otaState = OTA_STATE_WINDOW_OPEN;
   otaUntil = now + OTA_WINDOW_MS;
   LOGF("[OTA] Window open for 10 minutes until %lu ms\n", otaUntil);
-  publishState();
+  publishState(true);
 }
 
 void onWifiUp(unsigned long now) {
   refreshIpString();
   if (lanUdp.begin(LAN_UDP_PORT)) udpStarted = true;
-  if (!otaBegun) openOtaWindow(now);
+  // Do NOT auto-open passwordless ArduinoOTA on every Wi-Fi connect; use T_CMD {"cmd":"ota"} for LAN maintenance.
   wifiBackoffMs = 15000UL;
   mqttRetryAt = now;
 }
@@ -1078,6 +1202,7 @@ void attemptAWSConnect(unsigned long now) {
     client.subscribe(T_TASKS);
     client.subscribe(T_TIMETABLE);
     client.subscribe(T_CMD);
+    client.subscribe(T_OTA_TRIGGER);
     mqttBackoffMs = 12000UL;
     statePublishPending = true;
     mqttWasUp = true;

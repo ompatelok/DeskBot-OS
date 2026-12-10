@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 
@@ -28,11 +29,15 @@ from AWSIoTPythonSDK.MQTTLib import AWSIoTMQTTClient
 # --- 0. DYNAMIC PATHS & CLOUD CONFIG ---
 # ==========================================
 BASE_DIR = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
-CERTS_DIR = os.path.join(BASE_DIR, "certs")
-MODELS_DIR = os.path.join(BASE_DIR, "models")
-CONFIG_FILE = os.path.join(BASE_DIR, "deskbot_config.json")
-DB_PATH = os.path.join(BASE_DIR, "deskbot_local.db")
-WINDOW_TITLE = "DeskBot HUD v3.8"
+DATA_DIR = os.path.join(BASE_DIR, "data") if os.path.isdir(os.path.join(BASE_DIR, "data")) else BASE_DIR
+VERSIONS_DIR = os.path.join(BASE_DIR, "versions")
+CERTS_DIR = os.path.join(DATA_DIR, "certs")
+MODELS_DIR = os.path.join(DATA_DIR, "models")
+CONFIG_FILE = os.path.join(DATA_DIR, "deskbot_config.json")
+DB_PATH = os.path.join(DATA_DIR, "deskbot_local.db")
+HUD_VERSION = "3.9.0"
+HUD_BUILD = 390
+WINDOW_TITLE = "DeskBot HUD v3.9"
 
 CAM_W, CAM_H, SB_W = 640, 540, 220
 CANVAS_W = CAM_W + SB_W
@@ -42,7 +47,7 @@ MAX_DISPLAY_FPS = 120.0
 ECO_DISPLAY_FPS = 20.0
 
 DEFAULT_CONFIG = {
-    "version": "3.8.0-ModeSelectableHUD",
+    "version": "3.9.0-WirelessUpdateReady",
     "device_id": "DeskBot_Unit_01",
     "ai_delays": {
         "slouch_delay": 5,
@@ -240,6 +245,8 @@ AWS_SYNC_TOPIC = "deskbot/analytics/sync"
 AWS_AI_DELAYS_SET_TOPIC = "deskbot/ai/delays/set"
 AWS_AI_DELAYS_ACK_TOPIC = "deskbot/ai/delays/ack"
 AWS_AI_DELAYS_STATE_TOPIC = "deskbot/ai/delays/state"
+AWS_HUD_STATE_TOPIC = "deskbot/hud/state"
+AWS_HUD_CMD_TOPIC = "deskbot/hud/cmd"
 
 UDP_IP = app_config["network"].get("udp_broadcast_ip", "255.255.255.255")
 UDP_PORT = int(app_config["network"].get("udp_port", 4210))
@@ -451,6 +458,122 @@ def _on_ai_delays_set_message(client, userdata, message):
         print(f"[AWS AI DELAYS] Rejected invalid update: {exc}")
 
 
+hud_upd_status = "idle"
+hud_upd_lock = threading.Lock()
+
+
+class HudSelfUpdater:
+    """Manages versioned HUD binaries under versions/<ver>/ separated from data/."""
+
+    @staticmethod
+    def stage_update(version: str, url: str, expected_sha256: str = "") -> str:
+        if not version or not url.startswith("https://"):
+            raise ValueError("Invalid HUD update version or non-HTTPS URL")
+        target_dir = os.path.join(VERSIONS_DIR, version)
+        os.makedirs(target_dir, exist_ok=True)
+        stage_file = os.path.join(target_dir, "DeskBot_HUD_staged.bin")
+        fd, tmp_path = tempfile.mkstemp(dir=target_dir, prefix=".hud_upd_")
+        h = hashlib.sha256()
+        try:
+            resp = requests.get(url, timeout=30, stream=True)
+            resp.raise_for_status()
+            with os.fdopen(fd, "wb") as f:
+                for chunk in resp.iter_content(chunk_size=65536):
+                    if chunk:
+                        f.write(chunk)
+                        h.update(chunk)
+            digest = h.hexdigest().lower()
+            if expected_sha256 and digest != expected_sha256.strip().lower():
+                raise ValueError("SHA-256 mismatch on staged HUD update")
+            os.replace(tmp_path, stage_file)
+            return stage_file
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+            raise
+
+    @staticmethod
+    def record_active_version(version: str):
+        os.makedirs(VERSIONS_DIR, exist_ok=True)
+        marker = os.path.join(VERSIONS_DIR, "active_version.json")
+        prev = None
+        if os.path.exists(marker):
+            try:
+                with open(marker, "r", encoding="utf-8") as f:
+                    prev = json.load(f).get("active")
+            except Exception:
+                prev = None
+        fd, tmp = tempfile.mkstemp(dir=VERSIONS_DIR, prefix=".ver_")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"active": version, "previous": prev}, f, indent=2)
+        os.replace(tmp, marker)
+
+    @staticmethod
+    def rollback_to_previous():
+        marker = os.path.join(VERSIONS_DIR, "active_version.json")
+        if not os.path.exists(marker):
+            return None
+        with open(marker, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        prev = data.get("previous")
+        if prev and os.path.isdir(os.path.join(VERSIONS_DIR, prev)):
+            data["active"] = prev
+            fd, tmp = tempfile.mkstemp(dir=VERSIONS_DIR, prefix=".ver_")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            os.replace(tmp, marker)
+            return prev
+        return None
+
+
+def _publish_hud_state():
+    if not aws_connected:
+        return
+    with hud_upd_lock:
+        status = hud_upd_status
+    payload = json.dumps({
+        "device": app_config["device_id"],
+        "version": HUD_VERSION,
+        "build": HUD_BUILD,
+        "upd_status": status,
+        "ts": int(time.time()),
+    }, separators=(",", ":"))
+    _publish_retained_qos1(AWS_HUD_STATE_TOPIC, payload)
+
+
+def _on_hud_cmd_message(client, userdata, message):
+    global hud_upd_status
+    try:
+        data = json.loads(message.payload.decode("utf-8"))
+        if not isinstance(data, dict) or data.get("cmd") != "update":
+            return
+        url = str(data.get("url", "")).strip()
+        ver = str(data.get("version", "")).strip()
+        sha = str(data.get("sha256", "")).strip()
+        with hud_upd_lock:
+            hud_upd_status = "updating"
+        _publish_hud_state()
+
+        if url and ver:
+            HudSelfUpdater.stage_update(ver, url, sha)
+            with hud_upd_lock:
+                hud_upd_status = "ready"
+            _set_toast("HUD UPDATE READY (RESTART WHEN IDLE)", (56, 189, 248), 3.0)
+        else:
+            with hud_upd_lock:
+                hud_upd_status = "available"
+            _set_toast("HUD UPDATE CHECKED", (56, 189, 248), 2.5)
+        _publish_hud_state()
+    except Exception as exc:
+        with hud_upd_lock:
+            hud_upd_status = "error"
+        _publish_hud_state()
+        print(f"[AWS HUD CMD] Update error: {exc}")
+
+
 def _try_connect_aws():
     global aws_connected, mqtt_configured, initial_connect_done
     if "YOUR_NEW" in str(AWS_ENDPOINT) or not AWS_ENDPOINT:
@@ -467,7 +590,9 @@ def _try_connect_aws():
         initial_connect_done = True
         try:
             mqtt_client.subscribe(AWS_AI_DELAYS_SET_TOPIC, 1, _on_ai_delays_set_message)
+            mqtt_client.subscribe(AWS_HUD_CMD_TOPIC, 1, _on_hud_cmd_message)
             _publish_ai_delays_state()
+            _publish_hud_state()
         except Exception as exc:
             print(f"[AWS AI DELAYS] Subscribe warning: {exc}")
         print("[AWS] Connected to IoT Core.")

@@ -671,4 +671,42 @@ class FirmwareContractSyncTest {
         assertEquals(3, delays.getInt("drowsy_delay"))
         assertEquals(300, delays.getInt("phone_delay"))
     }
+
+    @Test
+    fun testWirelessOtaAndHudContracts_andOledUGlyph() {
+        val otaJson = JSONObject(
+            AnalyticsSyncHelper.buildOtaTriggerPayload(
+                requestId = "ota-46",
+                url = "https://releases.deskbot.local/fw46.bin",
+                tsSec = 1_800_000_123L
+            )
+        )
+        assertEquals("ota-46", otaJson.getString("requestId"))
+        assertTrue(otaJson.getString("url").startsWith("https://"))
+        assertEquals(1_800_000_123L, otaJson.getLong("ts"))
+
+        val hudCmd = JSONObject(
+            AnalyticsSyncHelper.buildHudUpdateCmdPayload(
+                url = "https://releases.deskbot.local/hud39.bin",
+                version = "3.9.0",
+                sha256 = "abc123"
+            )
+        )
+        assertEquals("update", hudCmd.getString("cmd"))
+        assertEquals("3.9.0", hudCmd.getString("version"))
+        assertEquals("abc123", hudCmd.getString("sha256"))
+
+        val stateJson = JSONObject(
+            """{"v":1,"online":true,"fw":"4.6","bat":-1,"batCalibrated":false,"usb":true,"upd":{"s":"downloading","pct":42}}"""
+        )
+        assertTrue(stateJson.getBoolean("usb"))
+        assertEquals("downloading", stateJson.getJSONObject("upd").getString("s"))
+        assertEquals(42, stateJson.getJSONObject("upd").getInt("pct"))
+
+        val glyphU = com.deskbot.os.ui.getOledGlyph5x7('U')
+        assertEquals(5, glyphU.size)
+        assertEquals(0x3F, glyphU[0])
+        assertEquals(0x40, glyphU[2])
+        assertEquals(0x3F, glyphU[4])
+    }
 }

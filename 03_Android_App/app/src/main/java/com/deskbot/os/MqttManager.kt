@@ -41,12 +41,30 @@ data class DeviceHeartbeat(
     val fwVersion: String = "4.5",
     val batteryPct: Int = -1,
     val batCalibrated: Boolean = false,
+    val usbPowered: Boolean = false,
     val rssi: Int = 0,
     val isDnd: Boolean = false,
     val buzzerEnabled: Boolean = true,
     val otaState: String = "idle",
+    val updState: String = "idle",
+    val updPct: Int = 0,
     val deviceIp: String = "OFFLINE",
     val lastSeenMs: Long = System.currentTimeMillis()
+)
+
+data class OtaStatusSnapshot(
+    val state: String = "idle",
+    val pct: Int = 0,
+    val fwVersion: String = "",
+    val err: String = "",
+    val requestId: String = ""
+)
+
+data class HudStateSnapshot(
+    val version: String = "",
+    val build: Int = 0,
+    val updStatus: String = "offline",
+    val online: Boolean = false
 )
 
 data class AiDelaysSnapshot(
@@ -110,6 +128,23 @@ object AnalyticsSyncHelper {
             put("ai_delays", delaysObj)
         }.toString()
     }
+
+    fun buildOtaTriggerPayload(requestId: String, url: String, tsSec: Long): String {
+        return JSONObject().apply {
+            put("requestId", requestId)
+            put("url", url)
+            put("ts", tsSec)
+        }.toString()
+    }
+
+    fun buildHudUpdateCmdPayload(url: String = "", version: String = "", sha256: String = ""): String {
+        return JSONObject().apply {
+            put("cmd", "update")
+            if (url.isNotBlank()) put("url", url)
+            if (version.isNotBlank()) put("version", version)
+            if (sha256.isNotBlank()) put("sha256", sha256)
+        }.toString()
+    }
 }
 
 class MqttManager private constructor(context: Context) {
@@ -151,6 +186,12 @@ class MqttManager private constructor(context: Context) {
 
     private val _aiDelaysState = MutableStateFlow(AiDelaysSnapshot())
     val aiDelaysState: StateFlow<AiDelaysSnapshot> = _aiDelaysState.asStateFlow()
+
+    private val _otaStatusState = MutableStateFlow(OtaStatusSnapshot())
+    val otaStatusState: StateFlow<OtaStatusSnapshot> = _otaStatusState.asStateFlow()
+
+    private val _hudState = MutableStateFlow(HudStateSnapshot())
+    val hudState: StateFlow<HudStateSnapshot> = _hudState.asStateFlow()
 
     private var publishTimestampMs = 0L
 
@@ -207,6 +248,10 @@ class MqttManager private constructor(context: Context) {
         const val TOPIC_AI_DELAYS_SET = "deskbot/ai/delays/set"
         const val TOPIC_AI_DELAYS_ACK = "deskbot/ai/delays/ack"
         const val TOPIC_AI_DELAYS_STATE = "deskbot/ai/delays/state"
+        const val TOPIC_OTA_TRIGGER = "deskbot/ota/trigger"
+        const val TOPIC_OTA_STATUS = "deskbot/ota/status"
+        const val TOPIC_HUD_STATE = "deskbot/hud/state"
+        const val TOPIC_HUD_CMD = "deskbot/hud/cmd"
 
         private const val PACKET_TIMEOUT_WINDOW_MS = 15000L
         private const val WATCHDOG_INTERVAL_MS = 2000L
@@ -377,20 +422,27 @@ class MqttManager private constructor(context: Context) {
                     val fw = json.optString("fw", json.optString("version", "4.5"))
                     val bat = json.optInt("bat", json.optInt("batteryPct", -1))
                     val batCalibrated = json.optBoolean("batCalibrated", false)
+                    val usb = json.optBoolean("usb", false)
                     val rssi = json.optInt("rssi", 0)
                     val dnd = json.optBoolean("dnd", _isDndActive.value)
                     val buzzer = json.optBoolean("buzzer", true)
                     val otaState = json.optString("ota", "idle")
+                    val updObj = json.optJSONObject("upd")
+                    val updState = updObj?.optString("s", "idle") ?: "idle"
+                    val updPct = updObj?.optInt("pct", 0) ?: 0
                     val deviceIp = json.optString("ip", "OFFLINE")
                     _isDndActive.value = dnd
                     _deviceHeartbeat.value = DeviceHeartbeat(
                         fwVersion = fw,
                         batteryPct = bat,
                         batCalibrated = batCalibrated,
+                        usbPowered = usb,
                         rssi = rssi,
                         isDnd = dnd,
                         buzzerEnabled = buzzer,
                         otaState = otaState,
+                        updState = updState,
+                        updPct = updPct,
                         deviceIp = deviceIp,
                         lastSeenMs = System.currentTimeMillis()
                     )
@@ -485,6 +537,35 @@ class MqttManager private constructor(context: Context) {
                 }
             }
 
+            val otaStatusListener = { _: String, data: ByteArray ->
+                try {
+                    val json = JSONObject(String(data, Charsets.UTF_8))
+                    _otaStatusState.value = OtaStatusSnapshot(
+                        state = json.optString("s", "idle"),
+                        pct = json.optInt("pct", 0),
+                        fwVersion = json.optString("fw", ""),
+                        err = json.optString("err", ""),
+                        requestId = json.optString("requestId", "")
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error handling $TOPIC_OTA_STATUS", e)
+                }
+            }
+
+            val hudStateListener = { _: String, data: ByteArray ->
+                try {
+                    val json = JSONObject(String(data, Charsets.UTF_8))
+                    _hudState.value = HudStateSnapshot(
+                        version = json.optString("version", ""),
+                        build = json.optInt("build", 0),
+                        updStatus = json.optString("upd_status", "idle"),
+                        online = true
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Error handling $TOPIC_HUD_STATE", e)
+                }
+            }
+
             try {
                 // Subscribe strictly to TOPIC_POSTURE_LIVE to avoid duplicate delivery from catch-all
                 mqttClient?.subscribeToTopic(TOPIC_POSTURE_LIVE, AWSIotMqttQos.QOS0) { t, d -> listener(t, d) }
@@ -498,6 +579,8 @@ class MqttManager private constructor(context: Context) {
                 mqttClient?.subscribeToTopic(TOPIC_ANALYTICS_SYNC, AWSIotMqttQos.QOS1) { t, d -> analyticsSyncListener(t, d) }
                 mqttClient?.subscribeToTopic(TOPIC_AI_DELAYS_ACK, AWSIotMqttQos.QOS1) { t, d -> aiDelaysStateListener(t, d) }
                 mqttClient?.subscribeToTopic(TOPIC_AI_DELAYS_STATE, AWSIotMqttQos.QOS1) { t, d -> aiDelaysStateListener(t, d) }
+                mqttClient?.subscribeToTopic(TOPIC_OTA_STATUS, AWSIotMqttQos.QOS1) { t, d -> otaStatusListener(t, d) }
+                mqttClient?.subscribeToTopic(TOPIC_HUD_STATE, AWSIotMqttQos.QOS1) { t, d -> hudStateListener(t, d) }
                 isSubscribed.set(true)
                 Log.i(TAG, "Subscribed successfully to $TOPIC_POSTURE_LIVE, $TOPIC_WATER_ACK, $TOPIC_DEVICE_STATE, $TOPIC_ANALYTICS_SYNC, $TOPIC_AI_DELAYS_STATE")
             } catch (e: Exception) {
@@ -789,6 +872,22 @@ class MqttManager private constructor(context: Context) {
 
     fun triggerOtaWindow() {
         publishDeviceCmd("ota")
+    }
+
+    fun triggerFirmwareHttpsOta(url: String) {
+        val reqId = UUID.randomUUID().toString()
+        val payload = AnalyticsSyncHelper.buildOtaTriggerPayload(
+            requestId = reqId,
+            url = url,
+            tsSec = System.currentTimeMillis() / 1000L
+        )
+        _otaStatusState.value = OtaStatusSnapshot(state = "downloading", pct = 0, requestId = reqId)
+        enqueueOrPublish(TOPIC_OTA_TRIGGER, payload, AWSIotMqttQos.QOS1)
+    }
+
+    fun triggerHudUpdate(url: String = "", version: String = "", sha256: String = "") {
+        val payload = AnalyticsSyncHelper.buildHudUpdateCmdPayload(url, version, sha256)
+        enqueueOrPublish(TOPIC_HUD_CMD, payload, AWSIotMqttQos.QOS1)
     }
 
     fun publishTaskSync(taskPayload: String) {

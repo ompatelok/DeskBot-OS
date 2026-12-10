@@ -17,7 +17,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.deskbot.os.AiDelaysSnapshot
+import com.deskbot.os.BuildConfig
 import com.deskbot.os.ConnectionState
+import com.deskbot.os.HudStateSnapshot
+import com.deskbot.os.OtaStatusSnapshot
 import com.deskbot.os.DeviceHeartbeat
 import com.deskbot.os.data.AllowlistMode
 import com.deskbot.os.data.BridgePreferences
@@ -362,7 +365,10 @@ fun SettingsBottomSheet(
     themeMode: ThemeMode = ThemeMode.DARK,
     onSelectThemeMode: (ThemeMode) -> Unit = {},
     aiDelaysState: AiDelaysSnapshot = AiDelaysSnapshot(),
-    onApplyAiDelays: (slouch: Int, drowsy: Int, phone: Int) -> Unit = { _, _, _ -> }
+    onApplyAiDelays: (slouch: Int, drowsy: Int, phone: Int) -> Unit = { _, _, _ -> },
+    otaStatusState: OtaStatusSnapshot = OtaStatusSnapshot(),
+    hudState: HudStateSnapshot = HudStateSnapshot(),
+    onTriggerHudUpdate: () -> Unit = {}
 ) {
     var highContrast by remember { mutableStateOf(false) }
     var expandAi by remember { mutableStateOf(true) }
@@ -586,7 +592,9 @@ fun SettingsBottomSheet(
                             Text(deviceHeartbeat?.deviceIp?.ifEmpty { "OFFLINE" } ?: "OFFLINE", style = DotMatrixType.RowTitle)
                         }
 
-                        val otaActive = deviceHeartbeat?.otaState == "active"
+                        val otaActive = deviceHeartbeat?.otaState == "active" ||
+                            otaStatusState.state in listOf("downloading", "verifying", "rebooting") ||
+                            deviceHeartbeat?.updState in listOf("downloading", "verifying", "rebooting")
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier
@@ -647,6 +655,89 @@ fun SettingsBottomSheet(
 
                     if (expandSystem) {
                         Spacer(modifier = Modifier.height(12.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("FIRMWARE", style = DotMatrixType.RowMeta)
+                            Text("v${deviceHeartbeat?.fwVersion ?: "4.6"}", style = DotMatrixType.RowTitle.copy(color = DotMatrixColors.Accent))
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("PC HUD", style = DotMatrixType.RowMeta)
+                            Text(
+                                text = if (hudState.online) "v${hudState.version} · ${hudState.updStatus.uppercase()}" else "OFFLINE",
+                                style = DotMatrixType.RowTitle.copy(color = if (hudState.online) DotMatrixColors.Ok else DotMatrixColors.TextSecondary)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("ANDROID APP", style = DotMatrixType.RowMeta)
+                            Text("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = DotMatrixType.RowTitle)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        val powerReady = (deviceHeartbeat?.usbPowered == true) ||
+                            (deviceHeartbeat?.batCalibrated == true && (deviceHeartbeat?.batteryPct ?: -1) >= 30)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("OTA POWER GATE", style = DotMatrixType.RowMeta)
+                            Text(
+                                text = if (powerReady) "USB / BATTERY READY" else "USB POWER REQUIRED",
+                                style = DotMatrixType.ChipLabel.copy(color = if (powerReady) DotMatrixColors.Ok else DotMatrixColors.Warn)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Release Notes: v4.6 Signed HTTPS OTA + power gate, v3.9 PC HUD state & staged updates, Room v10 profiles.",
+                            style = DotMatrixType.RowMeta
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // 4-step OTA progress stepper: DOWNLOADING -> VERIFYING -> REBOOTING -> ONLINE
+                        val activeStep = when (otaStatusState.state.lowercase()) {
+                            "downloading" -> 0
+                            "verifying" -> 1
+                            "rebooting" -> 2
+                            else -> if (deviceHeartbeat != null && otaStatusState.pct == 100) 3 else -1
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf("DOWNLOADING", "VERIFYING", "REBOOTING", "ONLINE").forEachIndexed { idx, stepLabel ->
+                                val lit = idx <= activeStep
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(CircleShape)
+                                            .background(if (lit) DotMatrixColors.Accent else DotMatrixColors.Hairline)
+                                    )
+                                    Text(
+                                        text = stepLabel,
+                                        style = DotMatrixType.ChipLabel.copy(
+                                            color = if (lit) DotMatrixColors.Accent else DotMatrixColors.TextInactive
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedButton(
+                            onClick = onTriggerHudUpdate,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(DotMatrixSpacing.PrimaryButtonHeight),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, DotMatrixColors.HairlineStrong)
+                        ) {
+                            Text("CHECK / STAGE PC HUD UPDATE", style = DotMatrixType.ChipLabel.copy(color = DotMatrixColors.Accent))
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = {
                                 onDismiss()

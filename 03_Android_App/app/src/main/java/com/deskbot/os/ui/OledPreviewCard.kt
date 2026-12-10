@@ -574,7 +574,7 @@ private fun renderFirmwareOtaFrame(
     deviceIp: String
 ) {
     val r = OledRaster(buffer, cols, rows)
-    r.drawHeader("OTA FIRMWARE UPDATE", false, -1)
+    r.drawHeader("OTA UPDATE", false, -1)
 
     r.drawText(6, 16, "Receiving Binary...", on = true)
     r.drawText(6, 26, "Preserving LittleFS", on = true)
@@ -593,6 +593,11 @@ private fun renderFirmwareOtaFrame(
 /**
  * Compact 5x7 column-major ASCII bitmap font (ASCII 32..126).
  */
+internal fun getOledGlyph5x7(ch: Char): IntArray {
+    val idx = (ch.code - 32).coerceIn(0, FONT_5X7.size - 1)
+    return FONT_5X7[idx]
+}
+
 private val FONT_5X7: Array<IntArray> = arrayOf(
     intArrayOf(0x00, 0x00, 0x00, 0x00, 0x00), // ' '
     intArrayOf(0x00, 0x00, 0x5F, 0x00, 0x00), // '!'

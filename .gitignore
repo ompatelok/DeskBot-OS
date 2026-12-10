@@ -37,3 +37,8 @@ verify_repo_security.py
 verify_repo_security.py
 
 **/build_ota/
+01_AI_Engine/dist/
+01_AI_Engine/build/
+audit_screenshots/
+v2_screenshots/
+.agents/

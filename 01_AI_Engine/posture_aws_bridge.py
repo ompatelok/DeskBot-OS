@@ -1,4 +1,4 @@
-import cv2
+﻿import cv2
 import mediapipe as mp
 import joblib
 import numpy as np
@@ -17,9 +17,9 @@ AWS_PORT = 8883
 AWS_CLIENT_ID = "DeskBot_Laptop"
 AWS_TOPIC = "deskbot/posture"
 
-ROOT_CA_PATH = "AmazonRootCA1.pem"
-PRIVATE_KEY_PATH = "db8eb26a2499f06fb749dbd05764d4a2f6cdccc53e7142f7617dc8463bfcc2a8-private.pem.key"
-CERTIFICATE_PATH = "db8eb26a2499f06fb749dbd05764d4a2f6cdccc53e7142f7617dc8463bfcc2a8-certificate.pem.crt"
+ROOT_CA_PATH = r"certs\AmazonRootCA1.pem"
+PRIVATE_KEY_PATH = r"certs\84e1153d043d6ed1be7d450c5592100b803381db789cf0d702ff9ae86572b8b1-private.pem.key"
+CERTIFICATE_PATH = r"certs\84e1153d043d6ed1be7d450c5592100b803381db789cf0d702ff9ae86572b8b1-certificate.pem.crt"
 
 print("Connecting to AWS IoT Core...")
 mqtt_client = AWSIoTMQTTClient(AWS_CLIENT_ID)
@@ -290,3 +290,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+

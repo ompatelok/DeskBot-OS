@@ -1,4 +1,4 @@
-#define MQTT_MAX_PACKET_SIZE 1024
+﻿#define MQTT_MAX_PACKET_SIZE 1024
 
 #include <ESP8266WiFi.h>
 #include <ESP8266WiFiMulti.h>
@@ -55,9 +55,9 @@ Adafruit_SH1106G display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 // When false, battery percentage will NOT be computed or displayed as a real percentage;
 // '--' is shown on OLED and Android cards to avoid misleading readings.
 const bool  BATTERY_ADC_CALIBRATED = false;
-const bool  BATTERY_ADC_ENABLED    = false;
+const bool  BATTERY_ADC_ENABLED    = true;
 const int   ADC_EMPTY_RAW = 520;
-const int   ADC_FULL_RAW  = 740;
+const int   ADC_FULL_RAW  = 860;
 const float V_EMPTY = 3.20f;
 const float V_FULL  = 4.20f;
 static const float   LIPO_V[] = {4.20f, 4.11f, 4.02f, 3.95f, 3.87f, 3.84f, 3.80f, 3.77f, 3.73f, 3.69f, 3.61f, 3.20f};
@@ -272,6 +272,9 @@ unsigned long touchRawChange = 0, touchPressStart = 0, touchLastRelease = 0;
 uint8_t       tapAccum = 0;
 
 int           batteryPct = -1;
+const float SW_BAT_USABLE_MAH = 1750.0f;
+float swRemMah = 1750.0f;
+unsigned long lastSwBatMs = 0;
 int           lastAdcRaw = 0;
 float         batVoltSmoothed = 0;
 unsigned long nextBatSample = 0;
@@ -502,23 +505,33 @@ int voltsToPercent(float v) {
 }
 
 void updateBattery(unsigned long now) {
-  if (nextBatSample != 0 && !due(now, nextBatSample)) return;
-  nextBatSample = now + 3000UL;
-  long sum = 0;
-  for (int i = 0; i < 16; i++) sum += analogRead(BATTERY_ADC_PIN);
-  lastAdcRaw = (int)(sum / 16);
-  if (!BATTERY_ADC_CALIBRATED || !BATTERY_ADC_ENABLED || ADC_FULL_RAW <= ADC_EMPTY_RAW || lastAdcRaw < 15 || lastAdcRaw > 1010) {
-    batteryPct = -1;
-    batVoltSmoothed = 0;
-    return;
+  if (BATTERY_ADC_CALIBRATED && BATTERY_ADC_ENABLED) {
+    if (lastAdcRaw < 0 || lastAdcRaw > 1020) {
+      batteryPct = -1;
+      LOGF("[BAT] raw=%d (rail_pegged) usb=%d pct=-1\n", lastAdcRaw, isUsbPowerPresent() ? 1 : 0);
+      return;
+    }
+    batteryPct = voltsToPercent(batVoltSmoothed);
+    LOGF("[BAT] raw=%d v=%.2f pct=%d\n", lastAdcRaw, (double)batVoltSmoothed, batteryPct);
+  } else {
+    if (lastSwBatMs == 0) lastSwBatMs = now;
+    unsigned long dtMs = now - lastSwBatMs;
+    lastSwBatMs = now;
+    float dtHours = (float)dtMs / 3600000.0f;
+    bool busy = (otaState == OTA_STATE_UPDATING) || (overlay != OV_NONE);
+    float drawMa = busy ? 108.6f : 31.2f;
+    if (!isUsbPowerPresent() && dtHours > 0.0f && dtHours < 1.0f) {
+      swRemMah -= drawMa * dtHours;
+      if (swRemMah < 0.0f) swRemMah = 0.0f;
+    }
+    batteryPct = (int)lroundf((swRemMah / SW_BAT_USABLE_MAH) * 100.0f);
+    if (batteryPct < 0) batteryPct = 0;
+    if (batteryPct > 100) batteryPct = 100;
+    LOGF("[BAT] sw_only rem=%.1f/%.1fmAh usb=%d pct=%d\n", (double)swRemMah, (double)SW_BAT_USABLE_MAH, isUsbPowerPresent() ? 1 : 0, batteryPct);
   }
-  float v = V_EMPTY + (float)(lastAdcRaw - ADC_EMPTY_RAW) * (V_FULL - V_EMPTY) / (float)(ADC_FULL_RAW - ADC_EMPTY_RAW);
-  batVoltSmoothed = (batVoltSmoothed <= 0.1f) ? v : (batVoltSmoothed * 0.75f + v * 0.25f);
-  batteryPct = voltsToPercent(batVoltSmoothed);
-
-  if (batteryPct <= 15 && !lowBatWarned15) { lowBatWarned15 = true; PLAY(SND_LOWBAT, 3); }
-  if (batteryPct <= 5  && !lowBatWarned5)  { lowBatWarned5  = true; PLAY(SND_LOWBAT, 3); }
-  if (batteryPct > 20) { lowBatWarned15 = false; lowBatWarned5 = false; }
+  if (batteryPct >= 0 && batteryPct <= 15 && !lowBatWarned15) { lowBatWarned15 = true; PLAY(SND_LOWBAT, 3); }
+  else if (batteryPct > 20) { lowBatWarned15 = false; lowBatWarned5 = false; }
+  if (batteryPct >= 0 && batteryPct <= 5  && !lowBatWarned5)  { lowBatWarned5  = true; PLAY(SND_LOWBAT, 3); }
 }
 
 // ==========================================
@@ -908,6 +921,10 @@ void handleCommand(JsonDocument& doc, unsigned long now) {
     contrastHigh = true; markCfgDirty(now); applyContrast();
   } else if (!strcmp(c, "contrast_low")) {
     contrastHigh = false; markCfgDirty(now); applyContrast();
+  } else if (!strcmp(c, "state")) {
+    publishState(true);
+  } else if (!strcmp(c, "bat_full")) {
+    swRemMah = SW_BAT_USABLE_MAH; lastSwBatMs = now; batteryPct = 100; publishState(true);
   } else if (!strcmp(c, "ota")) {
     openOtaWindow(now);
   } else if (!strcmp(c, "test_slouch") || !strcmp(c, "slouch")) {
@@ -1396,13 +1413,13 @@ void updateLogic(unsigned long now) {
 void drawBatteryBadge(int x, int y) {
   display.drawRect(x, y, 13, 7, WHITE);
   display.fillRect(x + 13, y + 2, 2, 3, WHITE);
-  if (BATTERY_ADC_CALIBRATED && batteryPct >= 0) {
+  if (batteryPct >= 0) {
     int w = (constrain(batteryPct, 0, 100) * 9) / 100;
     if (w > 0) display.fillRect(x + 2, y + 2, w, 3, WHITE);
   }
   display.setTextSize(1); display.setTextColor(WHITE);
   display.setCursor(x + 18, y);
-  if (BATTERY_ADC_CALIBRATED && batteryPct >= 0) { display.print(batteryPct); display.print('%'); }
+  if (batteryPct >= 0) { display.print(batteryPct); display.print('%'); }
   else display.print(F("--"));
 }
 
@@ -1665,7 +1682,7 @@ void drawDiagPage(unsigned long now) {
     display.setCursor(2, 14); display.print(b);
     snprintf(b, sizeof(b), "Eye %lum  H2O %lum", (unsigned long)(eyeCareInterval / 60000UL), (unsigned long)(hydrationInterval / 60000UL));
     display.setCursor(2, 24); display.print(b);
-    if (BATTERY_ADC_CALIBRATED && batteryPct >= 0) snprintf(b, sizeof(b), "Bat %d%%  Bz %s", batteryPct, buzzerEnabled ? "ON" : "OFF");
+    if (batteryPct >= 0) snprintf(b, sizeof(b), "Bat %d%%  Bz %s", batteryPct, buzzerEnabled ? "ON" : "OFF");
     else                 snprintf(b, sizeof(b), "Bat -- (A0 n/c) Bz %s", buzzerEnabled ? "ON" : "OFF");
     display.setCursor(2, 34); display.print(b);
     snprintf(b, sizeof(b), "Rst %.17s", resetReason);
@@ -1976,3 +1993,4 @@ void loop() {
   if (timeSynced && (now % 10000UL) < 50UL) refreshUpcomingEvent();
   delay(displayOn ? 3 : 12);
 }
+

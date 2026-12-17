@@ -1,4 +1,4 @@
-﻿# DeskBot OS â€” Comprehensive Master Project Specification
+# DeskBot OS â€” Comprehensive Master Project Specification
 
 ```
 ====================================================================================================
@@ -517,7 +517,7 @@ Nov 30          Dec 21             Jan 11          Jan 25          Feb 10   Feb 
   - Active Display + Wi-Fi Connected: ~85â€“110 mA.
   - OLED Dimmed (40/255 contrast): ~65 mA.
   - Wi-Fi Modem-Sleep Mode: ~28â€“35 mA.
-- Calculate battery runtime on a 1200 mAh LiPo cell (target: 14+ hours of continuous desk presence).
+- Calculate battery runtime on a 2000 mAh LiPo cell (target: 14+ hours of continuous desk presence).
 - Optimize LittleFS flash wear-leveling to minimize unnecessary write cycles during task updates.
 
 ### Week 3 (December 14 â€“ December 20, 2026): Posture Model Field Validation & Lighting Stress Test
@@ -543,7 +543,7 @@ Nov 30          Dec 21             Jan 11          Jan 25          Feb 10   Feb 
 
 ### Week 7 (January 11 â€“ January 17, 2027): Hardware Enclosure Revision 2 (3D Printing & Assembly)
 - Design Enclosure v2 in Fusion 360:
-  - Internal mounting clips for the custom PCB and 1200 mAh LiPo battery.
+  - Internal mounting clips for the custom PCB and 2000 mAh LiPo battery.
   - Acoustic resonance chamber for the passive buzzer to enhance tone clarity without volume clipping.
   - Chamfered bezel framing the SH1106 OLED display matching the mobile app's Dot Matrix aesthetic.
 - 3D print final enclosure using matte black PLA with 0.16 mm layer height.
@@ -598,7 +598,7 @@ DATE: December 9, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RA
   - `BATTERY_ADC_CALIBRATED = false` (`batCalibrated: false`, `--` on OLED and Android HUD/Settings) until the 100 kÎ© / 220 kÎ© voltage divider on `A0` is wired and two-point calibrated on the custom PCB.
 - **`[Measure for Viva]`**:
   - Dual-path transport latency benchmarks: LAN UDP (`port 4210`) vs. AWS IoT Core MQTT/TLS (`port 8883`) under Wi-Fi congestion.
-  - ESP8266 current draw across active OLED (`85â€“110 mA`), dimmed OLED (`~65 mA`), and modem-sleep (`28â€“35 mA`) on 1200 mAh LiPo.
+  - ESP8266 current draw across active OLED (`85â€“110 mA`), dimmed OLED (`~65 mA`), and modem-sleep (`28â€“35 mA`) on 2000 mAh LiPo.
   - 10-volunteer posture classification accuracy across lighting conditions (`core_posture.py` RF/MLP + Spine Ratio safeguard).
 
 *Author: Om Kasvala â€” Marwadi University ICT Department â€” DeskBot OS Capstone Project*
@@ -629,3 +629,17 @@ DATE: December 9, 2026 | BUILD STATUS: SUCCESSFUL (:app:assembleDebug) | PASS RA
 * **Prior Python HUD Benchmark (PID 11144):** Working Set measured 405.5 MB warmup, 470.8 MB active (BALANCED +10s), 411.5 MB in ECO BG, and 345.4 MB paused (PeakMB 484.2 MB, PrivateMB 1238.2 MB), releasing cleanly on exit.
 * **Standalone Executable:** Built with PyInstaller (--onedir, --windowed) as DeskBot_HUD.exe with sys.executable path support and external models/, certs/, deskbot_config.json, and MediaPipe assets.
 * **Preserved Contracts:** deskbot/posture/live (QoS 0), deskbot/analytics/sync (QoS 1 + PUBACK before setting synced_to_cloud = 1), LAN UDP port 4210, deskbot_config.json, and session_logs.
+
+<!-- HARDWARE_COMPONENTS_VERIFIED_START -->
+## Verified Prototype Hardware Inventory & Custom PCB Baseline
+
+| Subsystem | Current Prototype Component | Custom PCB Target | Electrical & Pinout Notes |
+| :--- | :--- | :--- | :--- |
+| **Microcontroller** | **NodeMCU ESP8266** (4 MB flash, `4M1M` LittleFS layout) | Bare **ESP-12F** module | Keep boot-strapping pins (`GPIO0`, `GPIO2`, `GPIO15`, `EN`, `RST`) isolated from peripherals; expose 6-pin UART recovery header (`3V3, GND, TX, RX, GPIO0, RST`). |
+| **Display** | **1.3" SH1106 128x64 I2C OLED** | **1.3" SH1106 128x64 I2C OLED** | Wired to `D2` (`GPIO4`, SDA) and `D1` (`GPIO5`, SCL) with `4.7 kOhm` pull-ups to `3.3 V`. |
+| **Touch Input** | Capacitive touch sensor module | **TTP223-BA6** + 20 mm front copper pad | Wired to `D5` (`GPIO14`); single-tap logs hydration (`deskbot/device/water_ack`), hold toggles DND. |
+| **Audio Alert** | Piezo buzzer | Transistor-driven buzzer (`S8050` / `2N7002`) | Wired to `D6` (`GPIO12`); silenced during flash writes (`audioStop()`). |
+| **Battery Cell** | **NovaBat 103450 2000 mAh** (`3.7 V` nominal, `7.4 Wh` LiPo pouch) | Protected **2000 mAh 1S LiPo** (`JST-PH 2.0 mm`) | Keep pouch insulated from sharp solder pins/perfboard edges; unified at `2000 mAh` across all specs. |
+| **Charging & Power Path** | **HW-373 V1.2.1 4056** USB-C charger/protection module (`B+/B-`, `OUT+/OUT-`) | **BQ24074** or **MCP73871** power-path charger + `>= 600 mA` `3.3 V` regulator | Add `VBUS` / `PG` USB-present sense (`usb: true/false`) and `100 uF + 10 uF + 100 nF` decoupling near ESP8266. |
+| **Battery Sense (`A0`)** | NodeMCU internal `220 kOhm / 100 kOhm` divider (`0-3.2 V`) + **100-150 kOhm series resistor** from `B+` | `360 kOhm` (top) / `100 kOhm` (bottom) 1% divider + `100 nF` cap | Maps `4.20 V` full charge safely under the `1.0 V` ESP8266EX `TOUT` ceiling; keep `BATTERY_ADC_CALIBRATED = false` until multimeter calibration completes. |
+<!-- HARDWARE_COMPONENTS_VERIFIED_END -->

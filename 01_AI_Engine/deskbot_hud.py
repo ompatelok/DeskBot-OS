@@ -1,4 +1,4 @@
-import hashlib
+﻿import hashlib
 import os
 import sys
 
@@ -159,8 +159,8 @@ state = {
 
 # Compact sidebar buttons:
 # Row 1: PAUSE AI (full width)
-# Row 2: SYNC (left) | MODE (right — choose BALANCED vs ECO_BG)
-# Row 3: DELAYS (left) | EXIT (right — 2-click arm)
+# Row 2: SYNC (left) | MODE (right â€” choose BALANCED vs ECO_BG)
+# Row 3: DELAYS (left) | EXIT (right â€” 2-click arm)
 SIDEBAR_BUTTONS = {
     "PAUSE": (SX1, 356, SX2, 396),
     "SYNC": (SX1, 404, SX1 + 94, 442),
@@ -830,7 +830,7 @@ def mouse_click(event, x, y, flags, param):
 
     elif action == "SYNC":
         if not aws_connected:
-            _set_toast("OFFLINE — SAVED LOCALLY", (251, 191, 36), 2.2)
+            _set_toast("OFFLINE â€” SAVED LOCALLY", (251, 191, 36), 2.2)
             return
 
         if in_flight_batch_count > 0 or batch_tx_queue.qsize() > 0:
@@ -1188,7 +1188,7 @@ class DeskBotHudRenderer:
         fps_capped = min(MAX_DISPLAY_FPS, float(ctx["fps"]))
         sys_rows = (
             ("MODE", "ECO BG" if bg_mode == "ECO_BG" else "BALANCED", TOKENS["ok"] if bg_mode == "ECO_BG" else TOKENS["acc"]),
-            ("SPINE", f"{ctx['slouch_ratio']:.2f}", TOKENS["ok"] if ctx["slouch_ratio"] > 0.70 else TOKENS["bad"]),
+            ("SPINE", f"{ctx['slouch_ratio']:.2f}", TOKENS["ok"] if ctx["slouch_ratio"] > 0.42 else TOKENS["bad"]),
             ("UPLINK", "AWS+LAN" if aws else "LAN ONLY", TOKENS["ok"] if aws else TOKENS["warn"]),
             ("FPS/UP", f"{fps_capped:.0f} / {uptime_min}m", TOKENS["text"]),
         )
@@ -1416,7 +1416,7 @@ def main():
                         max_index = int(np.argmax(probs))
                         raw_prediction = rf_model.classes_[max_index]
 
-                        if raw_prediction == "Slouching" and current_slouch_ratio > 0.70:
+                        if raw_prediction == "Slouching" and current_slouch_ratio > 0.42:
                             raw_prediction = "Good Posture"
 
                         prediction_history.append(raw_prediction)
@@ -1592,3 +1592,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

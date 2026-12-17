@@ -713,7 +713,7 @@ void publishState(bool force = false) {
   snprintf(buf, sizeof(buf),
            "{\"v\":1,\"online\":true,\"fw\":\"%s\",\"bat\":%d,\"batCalibrated\":%s,\"usb\":%s,\"dnd\":%s,\"buzzer\":%s,\"rssi\":%d,\"feed\":%s,\"heap\":%u,\"reset\":\"%s\",\"ota\":\"%s\",\"upd\":{\"s\":\"%s\",\"pct\":%d},\"ip\":\"%s\"}",
            FW_VERSION,
-           BATTERY_ADC_CALIBRATED ? batteryPct : -1,
+           batteryPct,
            BATTERY_ADC_CALIBRATED ? "true" : "false",
            isUsbPowerPresent() ? "true" : "false",
            isDND ? "true" : "false",
@@ -1993,4 +1993,5 @@ void loop() {
   if (timeSynced && (now % 10000UL) < 50UL) refreshUpcomingEvent();
   delay(displayOn ? 3 : 12);
 }
+
 

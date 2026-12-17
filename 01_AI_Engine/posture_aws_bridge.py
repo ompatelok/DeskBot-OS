@@ -174,6 +174,8 @@ def main():
                 engineered_features = calculate_geometric_features(lm)
                 features_scaled = scaler.transform([engineered_features])
                 raw_prediction = rf_model.predict(features_scaled)[0]
+                if raw_prediction == "Slouching" and engineered_features[2] > 0.42:
+                    raw_prediction = "Good Posture"
                 prediction_history.append(raw_prediction)
             else:
                 target_landmarks = None
@@ -290,5 +292,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 

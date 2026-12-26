@@ -9,7 +9,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
-    ['posture_interference_live_V3.py'],
+    ['deskbot_hud.py'],
     pathex=[],
     binaries=binaries,
     datas=datas,

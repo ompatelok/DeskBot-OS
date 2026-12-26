@@ -110,6 +110,33 @@ class TestStateAndConfig(unittest.TestCase):
         self.assertGreaterEqual(bj, 8.0 * 0.8)
         self.assertLessEqual(bj, 8.0 * 1.2)
 
+    def test_demand_gate_hysteresis_and_pause(self):
+        gate = hud.DemandGate(absent_enter_sec=2.0, absent_min_history=6, present_exit_frames=2, present_exit_sec=0.15)
+        # Active when pose present
+        self.assertTrue(gate.update(paused=False, pose_present=True, not_at_desk_count=0, now_mono=1.0))
+        self.assertFalse(gate.is_gated)
+
+        # Brief head turn / insufficient history must NOT gate
+        self.assertTrue(gate.update(paused=False, pose_present=False, not_at_desk_count=3, now_mono=1.5))
+        self.assertTrue(gate.update(paused=False, pose_present=False, not_at_desk_count=6, now_mono=2.5))
+        self.assertFalse(gate.is_gated)
+
+        # Sustained Not At Desk (>= 6 history and >= 2.0s continuous absence) activates gate
+        self.assertFalse(gate.update(paused=False, pose_present=False, not_at_desk_count=6, now_mono=3.6))
+        self.assertTrue(gate.is_gated)
+
+        # Single-frame pose flicker must NOT exit gate
+        self.assertFalse(gate.update(paused=False, pose_present=True, not_at_desk_count=5, now_mono=4.0))
+        self.assertTrue(gate.is_gated)
+
+        # Second consecutive pose frame after >= 0.15s exits gate cleanly
+        self.assertTrue(gate.update(paused=False, pose_present=True, not_at_desk_count=4, now_mono=4.2))
+        self.assertFalse(gate.is_gated)
+
+        # Pause gates immediately
+        self.assertFalse(gate.update(paused=True, pose_present=True, not_at_desk_count=0, now_mono=5.0))
+        self.assertTrue(gate.is_gated)
+
 
 if __name__ == "__main__":
     unittest.main()

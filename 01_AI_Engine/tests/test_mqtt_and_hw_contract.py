@@ -101,6 +101,23 @@ class TestMqttAndHardwareContract(unittest.TestCase):
         finally:
             hud.VERSIONS_DIR = orig_versions
 
+    def test_bounded_queues_and_no_silent_drop(self):
+        self.assertGreater(hud.batch_tx_queue.maxsize, 0)
+        self.assertGreater(hud.acked_row_ids_queue.maxsize, 0)
+        self.assertGreater(hud.ai_delay_update_queue.maxsize, 0)
+
+        hud.aws_connected = True
+        for i in range(hud.batch_tx_queue.maxsize):
+            self.assertTrue(hud.enqueue_batch_publish(hud.AWS_SYNC_TOPIC, {"records": [i]}, [i]))
+        self.assertFalse(hud.enqueue_batch_publish(hud.AWS_SYNC_TOPIC, {"records": ["overflow"]}, [999]))
+
+    def test_independent_lan_and_aws_link_health(self):
+        now_m = 100.0
+        self.assertEqual(hud.compute_link_health(False, 0.0, 95.0, now_m), (True, "OFF"))
+        self.assertEqual(hud.compute_link_health(True, 90.0, 50.0, now_m), (False, "LIVE"))
+        self.assertEqual(hud.compute_link_health(True, 10.0, 98.0, now_m), (True, "WAIT"))
+        self.assertEqual(hud.compute_link_health(False, 0.0, 0.0, now_m), (False, "OFF"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -343,10 +343,21 @@ class AsyncDbWriter:
         self._thread = None
         self.dropped_count = 0
         self.written_count = 0
+        self.failed_commits = 0
+        self.last_error = ""
+        self._started = False
+
+    def is_alive(self):
+        return bool(self._thread is not None and self._thread.is_alive())
+
+    @property
+    def has_error(self):
+        return bool(self.failed_commits > 0 or self.dropped_count > 0 or (self._started and not self._stop_event.is_set() and not self.is_alive()))
 
     def start(self):
         if self._thread is None or not self._thread.is_alive():
             self._stop_event.clear()
+            self._started = True
             self._thread = threading.Thread(target=self._run, name="deskbot-db-writer", daemon=True)
             self._thread.start()
 
@@ -355,9 +366,16 @@ class AsyncDbWriter:
             self._queue.put_nowait((str(user_name), str(ai_state)))
             return True
         except queue.Full:
-            self.dropped_count += 1
-            logger.warning("DB writer queue full; dropped telemetry row.")
-            return False
+            # Never silently drop durable rows: attempt bounded sync fallback first.
+            try:
+                self._commit_batch([(str(user_name), str(ai_state))])
+                return True
+            except Exception as exc:
+                self.dropped_count += 1
+                self.failed_commits += 1
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                logger.error("DB writer queue full and fallback failed: %s", self.last_error)
+                return False
 
     def _commit_batch(self, batch):
         if not batch:
@@ -381,8 +399,10 @@ class AsyncDbWriter:
         if batch:
             try:
                 self._commit_batch(batch)
-            except sqlite3.Error as exc:
-                logger.error("SQLite batch commit failed: %s", exc)
+            except Exception as exc:
+                self.failed_commits += 1
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                logger.error("SQLite batch commit failed: %s", self.last_error)
 
     def _run(self):
         pending = []
@@ -411,8 +431,10 @@ class AsyncDbWriter:
                 if pending:
                     try:
                         self._commit_batch(pending)
-                    except sqlite3.Error as exc:
-                        logger.error("SQLite async commit failed: %s", exc)
+                    except Exception as exc:
+                        self.failed_commits += 1
+                        self.last_error = f"{type(exc).__name__}: {exc}"
+                        logger.error("SQLite async commit failed: %s", self.last_error)
                     pending.clear()
                 last_flush = now_m
                 if self._flush_event.is_set() and self._queue.empty():
@@ -434,10 +456,14 @@ class AsyncDbWriter:
         self._drain_pending()
 
 
+MAX_ACKED_QUEUE = 512
+MAX_BATCH_TX_QUEUE = 256
+MAX_AI_DELAY_QUEUE = 32
+
 db_conn = None
 db_lock = threading.Lock()
 db_writer = None
-acked_row_ids_queue = queue.Queue()
+acked_row_ids_queue = queue.Queue(maxsize=MAX_ACKED_QUEUE)
 in_flight_batch_count = 0
 
 
@@ -521,12 +547,13 @@ def encode_live_payload(payload_dict, max_bytes=MAX_LIVE_PAYLOAD_BYTES):
 
 def broadcast_lan_udp(payload_dict):
     """Non-blocking LAN UDP broadcast preserving existing keys and port."""
-    global udp_send_failures, last_udp_err_time
+    global udp_send_failures, last_udp_err_time, last_udp_ok_mono
     if udp_sock is None:
         return False
     try:
         raw_bytes = encode_live_payload(payload_dict)
         udp_sock.sendto(raw_bytes, (UDP_IP, UDP_PORT))
+        last_udp_ok_mono = time.monotonic()
         return True
     except (OSError, ValueError) as exc:
         udp_send_failures += 1
@@ -539,7 +566,28 @@ def broadcast_lan_udp(payload_dict):
         return False
 
 
+def compute_link_health(
+    aws_is_connected,
+    last_aws_ok_ts,
+    last_udp_ok_ts,
+    now_mono,
+    lan_ttl_sec=10.0,
+    aws_ttl_sec=45.0,
+):
+    """Returns (lan_ok: bool, aws_state: 'LIVE'|'WAIT'|'OFF') from actual recent traffic."""
+    lan_ok = last_udp_ok_ts > 0.0 and (now_mono - last_udp_ok_ts) <= lan_ttl_sec
+    if not aws_is_connected:
+        aws_state = "OFF"
+    elif last_aws_ok_ts > 0.0 and (now_mono - last_aws_ok_ts) <= aws_ttl_sec:
+        aws_state = "LIVE"
+    else:
+        aws_state = "WAIT"
+    return lan_ok, aws_state
+
+
 aws_connected = False
+last_udp_ok_mono = 0.0
+last_aws_ok_mono = 0.0
 mqtt_configured = False
 initial_connect_done = False
 publish_attempts = 0
@@ -550,8 +598,8 @@ live_updates_coalesced = 0
 historical_batches_pending = 0
 
 live_tx_queue = queue.Queue(maxsize=8)
-batch_tx_queue = queue.Queue()
-ai_delay_update_queue = queue.Queue()
+batch_tx_queue = queue.Queue(maxsize=MAX_BATCH_TX_QUEUE)
+ai_delay_update_queue = queue.Queue(maxsize=MAX_AI_DELAY_QUEUE)
 config_file_lock = threading.Lock()
 pending_batch_lock = threading.Lock()
 pending_batch_ack = {}
@@ -573,21 +621,23 @@ def on_aws_offline():
 
 
 def on_aws_online():
-    global aws_connected
+    global aws_connected, last_aws_ok_mono
     if not aws_connected:
         print("[AWS] Connection restored. Cloud telemetry active.")
         logger.info("AWS IoT broker connected.")
     aws_connected = True
+    last_aws_ok_mono = time.monotonic()
 
 
 def _on_puback(mid, *args):
     """Called when QoS 1 historical batch receives PUBACK from broker."""
-    global publish_acked
+    global publish_acked, last_aws_ok_mono
     try:
         mid_int = int(mid)
     except (TypeError, ValueError):
         return
 
+    last_aws_ok_mono = time.monotonic()
     with pending_batch_lock:
         row_ids = pending_batch_ack.pop(mid_int, None)
         if row_ids is None:
@@ -597,7 +647,10 @@ def _on_puback(mid, *args):
         _refresh_pending_count_locked()
 
     if row_ids:
-        acked_row_ids_queue.put(row_ids)
+        try:
+            acked_row_ids_queue.put_nowait(row_ids)
+        except queue.Full:
+            logger.warning("ACK queue full; rows %s remain unsynced in SQLite for safe retry.", len(row_ids))
 
 
 def _resolve_cert_pair(certs_dir):
@@ -693,7 +746,14 @@ def _on_ai_delays_set_message(client, userdata, message):
         data = json.loads(raw)
         new_delays = validate_ai_delays_update(data, app_config["device_id"], app_config["ai_delays"])
         _save_config_atomic(new_delays)
-        ai_delay_update_queue.put(new_delays)
+        try:
+            ai_delay_update_queue.put_nowait(new_delays)
+        except queue.Full:
+            try:
+                ai_delay_update_queue.get_nowait()
+                ai_delay_update_queue.put_nowait(new_delays)
+            except Exception:
+                pass
 
         ack_payload = json.dumps(
             {
@@ -960,6 +1020,7 @@ def aws_worker_loop():
                 publish_failed += 1
             else:
                 publish_accepted += 1
+                last_aws_ok_mono = time.monotonic()
         except Exception as exc:
             publish_failed += 1
             aws_connected = False
@@ -1002,7 +1063,11 @@ def enqueue_batch_publish(topic, payload_dict, row_ids):
         print("[AWS Warning] Batch payload exceeded safe size limit.")
         logger.warning("Batch payload exceeded safe size limit (%d bytes).", len(payload_str.encode("utf-8")))
         return False
-    batch_tx_queue.put((topic, payload_str, list(row_ids)))
+    try:
+        batch_tx_queue.put_nowait((topic, payload_str, list(row_ids)))
+    except queue.Full:
+        logger.warning("Batch TX queue full (%d); leaving rows safely unsynced in SQLite.", MAX_BATCH_TX_QUEUE)
+        return False
     with pending_batch_lock:
         _refresh_pending_count_locked()
     return True
@@ -1248,24 +1313,114 @@ def open_camera_with_fallback(index=0, width=CAM_W, height=CAM_H, video_capture_
     return None
 
 
-class LatestFrameCapture:
-    """Bounded latest-frame-only capture worker with automatic camera reconnect."""
+class SingleInstanceGuard:
+    """Windows named-mutex single-instance guard with explicit env bypass for tests."""
 
-    def __init__(self, index=0, width=CAM_W, height=CAM_H, opener=None, max_consecutive_fail=5):
+    DEFAULT_MUTEX_NAME = "Local\\DeskBot_HUD_SingleInstance"
+    BYPASS_ENV = "DESKBOT_ALLOW_MULTI_INSTANCE"
+    ERROR_ALREADY_EXISTS = 183
+
+    def __init__(self, name=DEFAULT_MUTEX_NAME, bypass_env=BYPASS_ENV):
+        self.name = name
+        self.bypass_env = bypass_env
+        self._handle = None
+        self.acquired = False
+
+    def acquire(self):
+        if os.environ.get(self.bypass_env) == "1" or os.name != "nt":
+            self.acquired = True
+            return True
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+            kernel32.CreateMutexW.restype = wintypes.HANDLE
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+
+            handle = kernel32.CreateMutexW(None, False, self.name)
+            last_err = ctypes.get_last_error()
+            if not handle:
+                self.acquired = True
+                return True
+            if last_err == self.ERROR_ALREADY_EXISTS:
+                kernel32.CloseHandle(handle)
+                self.acquired = False
+                return False
+            self._handle = handle
+            self._kernel32 = kernel32
+            self.acquired = True
+            return True
+        except Exception as exc:
+            logger.warning("SingleInstanceGuard unavailable (%s); continuing.", type(exc).__name__)
+            self.acquired = True
+            return True
+
+    def release(self):
+        if self._handle is not None:
+            try:
+                self._kernel32.CloseHandle(self._handle)
+            except Exception:
+                pass
+            self._handle = None
+        self.acquired = False
+
+
+def compute_frame_fingerprint(frame):
+    """Lightweight strided-pixel hash for detecting frozen/repeated camera frames."""
+    if frame is None or getattr(frame, "size", 0) == 0:
+        return None
+    sample = frame[::16, ::16]
+    return hashlib.blake2b(sample.tobytes(), digest_size=8).digest()
+
+
+class LatestFrameCapture:
+    """Bounded latest-frame-only capture worker with frozen-frame & sleep/resume reconnect."""
+
+    def __init__(
+        self,
+        index=0,
+        width=CAM_W,
+        height=CAM_H,
+        opener=None,
+        max_consecutive_fail=5,
+        frozen_timeout_sec=4.0,
+        frozen_min_frames=20,
+    ):
         self._index = index
         self._width = width
         self._height = height
         self._opener = opener or open_camera_with_fallback
         self._max_fail = max(1, int(max_consecutive_fail))
+        self._frozen_timeout_sec = max(0.2, float(frozen_timeout_sec))
+        self._frozen_min_frames = max(2, int(frozen_min_frames))
         self._lock = threading.Lock()
         self._latest_frame = None
         self._seq = 0
         self._reconnecting = False
+        self._reconnect_reason = ""
+        self._pending_reconnect_reason = ""
+        self._force_reconnect_event = threading.Event()
         self._cap = None
         self._stop_event = threading.Event()
         self._thread = None
         self.frames_captured = 0
         self.reconnect_attempts = 0
+        self.frozen_triggers = 0
+
+    def request_reconnect(self, reason="manual"):
+        """Requests camera reopen without disturbing DB or MQTT worker threads."""
+        with self._lock:
+            self._pending_reconnect_reason = str(reason)
+            self._reconnect_reason = str(reason)
+            self._reconnecting = True
+        self._force_reconnect_event.set()
+
+    def get_reconnect_reason(self):
+        with self._lock:
+            return self._reconnect_reason
 
     def start(self, initial_cap=None):
         if initial_cap is not None:
@@ -1292,7 +1447,24 @@ class LatestFrameCapture:
     def _run(self):
         consecutive_fails = 0
         reconnect_attempt = 0
+        last_fp = None
+        frozen_since_mono = None
+        frozen_count = 0
         while not self._stop_event.is_set():
+            if self._force_reconnect_event.is_set():
+                self._force_reconnect_event.clear()
+                with self._lock:
+                    req_reason = self._pending_reconnect_reason or self._reconnect_reason or "requested"
+                    self._pending_reconnect_reason = ""
+                    self._reconnect_reason = req_reason
+                    self._reconnecting = True
+                logger.warning("Camera reconnect requested (%s).", req_reason)
+                self._release_cap()
+                last_fp = None
+                frozen_since_mono = None
+                frozen_count = 0
+                consecutive_fails = 0
+
             if self._cap is None:
                 with self._lock:
                     self._reconnecting = True
@@ -1306,8 +1478,12 @@ class LatestFrameCapture:
                     self._cap = new_cap
                     consecutive_fails = 0
                     reconnect_attempt = 0
+                    last_fp = None
+                    frozen_since_mono = None
+                    frozen_count = 0
                     with self._lock:
                         self._reconnecting = False
+                        self._reconnect_reason = ""
                     logger.info("Camera reconnected.")
                 continue
 
@@ -1321,18 +1497,54 @@ class LatestFrameCapture:
                 if consecutive_fails >= self._max_fail:
                     logger.warning("Camera stream lost (%d consecutive fails); reconnecting.", consecutive_fails)
                     self._release_cap()
+                    last_fp = None
+                    frozen_since_mono = None
+                    frozen_count = 0
                     with self._lock:
                         self._reconnecting = True
+                        self._reconnect_reason = "signal_lost"
                 else:
                     self._stop_event.wait(timeout=0.02)
                 continue
 
+            now_m = time.monotonic()
+            fp = compute_frame_fingerprint(frame)
+            if fp is not None and fp == last_fp:
+                frozen_count += 1
+                if frozen_since_mono is None:
+                    frozen_since_mono = now_m
+                if (
+                    frozen_count >= self._frozen_min_frames
+                    and (now_m - frozen_since_mono) >= self._frozen_timeout_sec
+                ):
+                    self.frozen_triggers += 1
+                    logger.warning(
+                        "Camera frozen frame detected (%d identical frames, %.1fs); reconnecting.",
+                        frozen_count,
+                        now_m - frozen_since_mono,
+                    )
+                    self._release_cap()
+                    last_fp = None
+                    frozen_since_mono = None
+                    frozen_count = 0
+                    with self._lock:
+                        self._reconnecting = True
+                        self._reconnect_reason = "frozen_frame"
+                    continue
+            else:
+                last_fp = fp
+                frozen_since_mono = now_m
+                frozen_count = 1
+
             consecutive_fails = 0
             self.frames_captured += 1
             with self._lock:
+                if self._force_reconnect_event.is_set():
+                    continue
                 self._latest_frame = frame
                 self._seq += 1
                 self._reconnecting = False
+                self._reconnect_reason = ""
 
         self._release_cap()
 
@@ -1511,6 +1723,64 @@ def compute_focus_score(slouch_accumulated, phone_accumulated, drowsy_accumulate
     return max(0, min(100, 100 - penalty))
 
 
+class DemandGate:
+    """Hysteresis gate for skipping secondary detectors (Face/Phone) safely when paused or away."""
+
+    def __init__(
+        self,
+        absent_enter_sec=2.0,
+        absent_min_history=6,
+        present_exit_frames=2,
+        present_exit_sec=0.15,
+    ):
+        self.absent_enter_sec = float(absent_enter_sec)
+        self.absent_min_history = int(absent_min_history)
+        self.present_exit_frames = max(1, int(present_exit_frames))
+        self.present_exit_sec = float(present_exit_sec)
+        self._gated = False
+        self._absent_since_mono = None
+        self._present_since_mono = None
+        self._present_streak = 0
+
+    @property
+    def is_gated(self):
+        return self._gated
+
+    def update(self, paused, pose_present, not_at_desk_count, now_mono):
+        """Returns True when secondary detectors (FaceLandmarker/EfficientDet) should run."""
+        if paused:
+            self._gated = True
+            self._absent_since_mono = None
+            self._present_since_mono = None
+            self._present_streak = 0
+            return False
+
+        if pose_present:
+            self._absent_since_mono = None
+            self._present_streak += 1
+            if self._present_since_mono is None:
+                self._present_since_mono = now_mono
+            if self._gated:
+                if (
+                    self._present_streak >= self.present_exit_frames
+                    and (now_mono - self._present_since_mono) >= self.present_exit_sec
+                ):
+                    self._gated = False
+        else:
+            self._present_streak = 0
+            self._present_since_mono = None
+            if self._absent_since_mono is None:
+                self._absent_since_mono = now_mono
+            if not self._gated:
+                if (
+                    not_at_desk_count >= self.absent_min_history
+                    and (now_mono - self._absent_since_mono) >= self.absent_enter_sec
+                ):
+                    self._gated = True
+
+        return not self._gated
+
+
 # ==========================================
 # --- 6. COMPACT HUD RENDERER ---
 # ==========================================
@@ -1642,12 +1912,16 @@ class DeskBotHudRenderer:
         _draw_round_rect(canvas, SX1, y1, SX2, y2, 10, TOKENS["line"], 1)
         _put_label(canvas, title, SX1 + 10, y1 + 16, scale=0.36, color=TOKENS["mute"], thick=1)
 
-    def _draw_meter(self, canvas, y, label, current, maximum):
+    def _draw_meter(self, canvas, y, label, current, maximum, unknown=False):
         x1, x2 = SX1 + 10, SX2 - 10
         denom = max(1.0, float(maximum))
+        _put_label(canvas, label, x1, y, scale=0.38, color=TOKENS["mute"], thick=1)
+        if unknown:
+            _put_label(canvas, "UNK", x2, y, scale=0.38, color=TOKENS["mute"], thick=1, right=True)
+            _draw_round_rect(canvas, x1, y + 5, x2, y + 10, 2, TOKENS["hi"], -1)
+            return
         ratio = min(max(float(current) / denom, 0.0), 1.0)
         meter_col = TOKENS["ok"] if ratio < 0.50 else (TOKENS["warn"] if ratio < 0.85 else TOKENS["bad"])
-        _put_label(canvas, label, x1, y, scale=0.38, color=TOKENS["mute"], thick=1)
         _put_label(canvas, f"{current:.1f}/{int(denom)}s", x2, y, scale=0.38, color=TOKENS["text"], thick=1, right=True)
         _draw_round_rect(canvas, x1, y + 5, x2, y + 10, 2, TOKENS["hi"], -1)
         if ratio > 0.02:
@@ -1687,9 +1961,10 @@ class DeskBotHudRenderer:
         _draw_pill_chip(canvas, 14, 14, st.upper(), st_col, scale=0.46)
 
         if ctx.get("cam_reconnecting"):
-            msg = "CAMERA RECONNECTING..."
-            (tw, _), _ = cv2.getTextSize(msg, HUD_FONT, 0.62, 1)
-            _put_label(canvas, msg, (CAM_W - tw) // 2, CAM_H // 2, scale=0.62, color=TOKENS["warn"], thick=1)
+            reason = str(ctx.get("cam_reconnect_reason", "")).upper().replace("_", " ").strip()
+            msg = f"CAMERA LOST ({reason}) - RECONNECTING..." if reason else "CAMERA RECONNECTING..."
+            (tw, _), _ = cv2.getTextSize(msg, HUD_FONT, 0.50, 1)
+            _put_label(canvas, msg, (CAM_W - tw) // 2, CAM_H // 2, scale=0.50, color=TOKENS["warn"], thick=1)
 
         if smoothed_landmarks := ctx.get("smoothed_landmarks"):
             self._draw_skeleton(canvas, smoothed_landmarks, st_col if st != "Good Posture" else TOKENS["acc"])
@@ -1702,21 +1977,35 @@ class DeskBotHudRenderer:
             toast_w = cv2.getTextSize(toast_text, HUD_FONT, 0.44, 1)[0][0] + 38
             _draw_pill_chip(canvas, (CAM_W - toast_w) // 2, CAM_H - 42, toast_text, toast_color, scale=0.44)
 
+        if ctx.get("db_error"):
+            _draw_pill_chip(canvas, 14, CAM_H - 76, "DB ERROR", TOKENS["bad"], scale=0.40)
+
         if ui_state["debug"]:
+            db_dbg = "ERR" if ctx.get("db_error") else "OK"
             _put_label(
                 canvas,
-                f"DBG P/A/Q: {ctx['pub_accepted']}/{ctx['pub_acked']}/{ctx['batches_pending']} | COAL: {ctx['coalesced']}",
+                f"DBG P/A/Q: {ctx['pub_accepted']}/{ctx['pub_acked']}/{ctx['batches_pending']} | COAL: {ctx['coalesced']} | DB:{db_dbg}",
                 14,
                 CAM_H - 12,
                 scale=0.38,
-                color=TOKENS["text"],
+                color=TOKENS["bad"] if ctx.get("db_error") else TOKENS["text"],
                 thick=1,
             )
 
         # Right sidebar (x=640..860)
         canvas[:, CAM_W:CANVAS_W] = self.sidebar_base
-        cv2.circle(canvas, (SX2 - 4, 21), 4, TOKENS["ok"] if aws else TOKENS["warn"], -1, HUD_AA)
-        _put_label(canvas, "AWS" if aws else "LAN", SX2 - 13, 25, scale=0.36, color=TOKENS["mute"], thick=1, right=True)
+        lan_ok, aws_state = compute_link_health(
+            aws,
+            ctx.get("last_aws_ok_mono", 0.0),
+            ctx.get("last_udp_ok_mono", 0.0),
+            now_m,
+        )
+        aws_dot_col = TOKENS["ok"] if aws_state == "LIVE" else (TOKENS["warn"] if aws_state == "WAIT" else TOKENS["off"])
+        lan_dot_col = TOKENS["ok"] if lan_ok else TOKENS["off"]
+        cv2.circle(canvas, (SX2 - 4, 21), 4, aws_dot_col, -1, HUD_AA)
+        _put_label(canvas, "AWS", SX2 - 12, 25, scale=0.33, color=TOKENS["mute"], thick=1, right=True)
+        cv2.circle(canvas, (SX2 - 46, 21), 4, lan_dot_col, -1, HUD_AA)
+        _put_label(canvas, "LAN", SX2 - 54, 25, scale=0.33, color=TOKENS["mute"], thick=1, right=True)
 
         focus_val = int(ctx["focus"])
         focus_col = TOKENS["ok"] if focus_val >= 70 else (TOKENS["warn"] if focus_val >= 40 else TOKENS["bad"])
@@ -1727,16 +2016,24 @@ class DeskBotHudRenderer:
 
         self._draw_card(canvas, 136, 232, "PENALTY TIMERS")
         self._draw_meter(canvas, 168, "SLOUCH", ctx["slouch_acc"], ctx["slouch_delay"])
-        self._draw_meter(canvas, 192, "DROWSY", ctx["drowsy_acc"], ctx["drowsy_delay"])
-        self._draw_meter(canvas, 216, "PHONE", ctx["phone_acc"], ctx["phone_delay"])
+        self._draw_meter(canvas, 192, "DROWSY", ctx["drowsy_acc"], ctx["drowsy_delay"], unknown=ctx.get("face_status") == "UNKNOWN")
+        self._draw_meter(canvas, 216, "PHONE", ctx["phone_acc"], ctx["phone_delay"], unknown=ctx.get("phone_status") == "UNKNOWN")
 
         self._draw_card(canvas, 240, 344, "SYSTEM")
         uptime_min = int((now_m - self.start_monotonic) // 60)
         fps_capped = min(MAX_DISPLAY_FPS, float(ctx["fps"]))
+        uplink_text = (
+            "LAN+AWS" if (lan_ok and aws_state == "LIVE")
+            else ("LAN+WAIT" if (lan_ok and aws_state == "WAIT")
+                  else ("LAN ONLY" if lan_ok
+                        else ("AWS ONLY" if aws_state == "LIVE"
+                              else ("AWS WAIT" if aws_state == "WAIT" else "OFFLINE"))))
+        )
+        uplink_col = TOKENS["ok"] if (lan_ok or aws_state == "LIVE") else (TOKENS["warn"] if aws_state == "WAIT" else TOKENS["bad"])
         sys_rows = (
             ("MODE", "ECO BG" if bg_mode == "ECO_BG" else "BALANCED", TOKENS["ok"] if bg_mode == "ECO_BG" else TOKENS["acc"]),
             ("SPINE", f"{ctx['slouch_ratio']:.2f}", TOKENS["ok"] if ctx["slouch_ratio"] > 0.42 else TOKENS["bad"]),
-            ("UPLINK", "AWS+LAN" if aws else "LAN ONLY", TOKENS["ok"] if aws else TOKENS["warn"]),
+            ("UPLINK", uplink_text, uplink_col),
             ("FPS/UP", f"{fps_capped:.0f} / {uptime_min}m", TOKENS["text"]),
         )
         for idx, (k, v, vc) in enumerate(sys_rows):
@@ -1762,6 +2059,11 @@ class DeskBotHudRenderer:
 # --- 7. MAIN ENGINE LOOP ---
 # ==========================================
 def main():
+    instance_guard = SingleInstanceGuard()
+    if not instance_guard.acquire():
+        print("[HUD] Another DeskBot HUD instance is already running. Exiting safely.")
+        return
+
     _init_runtime_resources()
 
     def _sigint_handler(signum, frame):
@@ -1876,6 +2178,9 @@ def main():
         last_mp_ts_ms = int(last_mono * 1000)
 
         prediction_history = deque(maxlen=15)
+        demand_gate = DemandGate()
+        face_status = "UNKNOWN"
+        phone_status = "UNKNOWN"
         last_logged_state = ""
         last_frame_seq = -1
         frame_counter = 0
@@ -1909,7 +2214,14 @@ def main():
                 last_frame_seq = frame_seq
 
             now_mono = time.monotonic()
-            delta_time = min(0.5, max(1e-3, now_mono - last_mono))
+            raw_gap = now_mono - last_mono
+            if raw_gap > 5.0:
+                logger.warning("System sleep/resume gap detected (%.1fs); requesting camera reopen.", raw_gap)
+                capture_worker.request_reconnect("system_resume")
+                last_pose_mono = now_mono
+                last_obj_mono = now_mono
+                last_face_mono = now_mono
+            delta_time = min(0.5, max(1e-3, raw_gap))
             last_mono = now_mono
 
             if got_new_frame:
@@ -1925,6 +2237,11 @@ def main():
                 last_cam_panel[:] = TOKENS["bg"]
                 target_landmarks = None
                 target_bbox = None
+                bbox_conf = None
+                drowsy_accumulated = 0.0
+                phone_accumulated = 0.0
+                face_status = "UNKNOWN"
+                phone_status = "UNKNOWN"
                 last_pose_mono = now_mono
                 last_obj_mono = now_mono
                 last_face_mono = now_mono
@@ -1935,7 +2252,14 @@ def main():
                         flipped, CAM_W, CAM_H, TOKENS["bg"], out_buf=fit_buf
                     )
                     np.copyto(last_cam_panel, cam_panel)
+                demand_gate.update(True, False, prediction_history.count("Not At Desk"), now_mono)
                 final_state = "Paused"
+                drowsy_accumulated = 0.0
+                phone_accumulated = 0.0
+                target_bbox = None
+                bbox_conf = None
+                face_status = "UNKNOWN"
+                phone_status = "UNKNOWN"
                 last_pose_mono = now_mono
                 last_obj_mono = now_mono
                 last_face_mono = now_mono
@@ -1965,39 +2289,10 @@ def main():
                             ref_h, ref_w = flipped.shape[:2]
                             use_panel_coords = False
 
-                        obj_result = object_detector.detect_for_video(mp_image, mp_ts_ms)
-                        last_obj_mono = now_mono
-                        if obj_result.detections:
-                            det0 = obj_result.detections[0]
-                            bbox = det0.bounding_box
-                            if use_panel_coords:
-                                target_bbox = [bbox.origin_x, bbox.origin_y, bbox.width, bbox.height]
-                            else:
-                                sx = x_off + (bbox.origin_x / max(1, ref_w)) * fit_w
-                                sy = y_off + (bbox.origin_y / max(1, ref_h)) * fit_h
-                                sw = (bbox.width / max(1, ref_w)) * fit_w
-                                sh = (bbox.height / max(1, ref_h)) * fit_h
-                                target_bbox = [sx, sy, sw, sh]
-                            bbox_conf = det0.categories[0].score if det0.categories else None
-                            phone_accumulated += obj_dt
-                        else:
-                            target_bbox = None
-                            bbox_conf = None
-                            phone_accumulated = max(0.0, phone_accumulated - obj_dt)
-
-                        face_result = face_landmarker.detect_for_video(mp_image, mp_ts_ms)
-                        last_face_mono = now_mono
-                        is_drowsy_frame = False
-                        if face_result.face_landmarks:
-                            if calculate_ear(face_result.face_landmarks[0], ref_w, ref_h) < 0.22:
-                                drowsy_accumulated += face_dt
-                                is_drowsy_frame = True
-                        if not is_drowsy_frame:
-                            drowsy_accumulated = max(0.0, drowsy_accumulated - face_dt * 2.0)
-
                         pose_result = landmarker.detect_for_video(mp_image, mp_ts_ms)
                         last_pose_mono = now_mono
-                        if pose_result.pose_landmarks:
+                        pose_present = bool(pose_result.pose_landmarks)
+                        if pose_present:
                             lm = pose_result.pose_landmarks[0]
                             target_landmarks = lm
                             features = calculate_geometric_features(lm)
@@ -2019,6 +2314,60 @@ def main():
                             prediction_history.append("Not At Desk")
                             slouch_accumulated = 0.0
                             current_slouch_ratio = 0.0
+
+                        run_secondary = demand_gate.update(
+                            paused=False,
+                            pose_present=pose_present,
+                            not_at_desk_count=prediction_history.count("Not At Desk"),
+                            now_mono=now_mono,
+                        )
+                        if run_secondary:
+                            obj_result = object_detector.detect_for_video(mp_image, mp_ts_ms)
+                            last_obj_mono = now_mono
+                            if obj_result.detections:
+                                det0 = obj_result.detections[0]
+                                bbox = det0.bounding_box
+                                if use_panel_coords:
+                                    target_bbox = [bbox.origin_x, bbox.origin_y, bbox.width, bbox.height]
+                                else:
+                                    sx = x_off + (bbox.origin_x / max(1, ref_w)) * fit_w
+                                    sy = y_off + (bbox.origin_y / max(1, ref_h)) * fit_h
+                                    sw = (bbox.width / max(1, ref_w)) * fit_w
+                                    sh = (bbox.height / max(1, ref_h)) * fit_h
+                                    target_bbox = [sx, sy, sw, sh]
+                                bbox_conf = det0.categories[0].score if det0.categories else None
+                                phone_accumulated += obj_dt
+                                phone_status = "DETECTED"
+                            else:
+                                target_bbox = None
+                                bbox_conf = None
+                                phone_accumulated = max(0.0, phone_accumulated - obj_dt)
+                                phone_status = "ACTIVE"
+
+                            face_result = face_landmarker.detect_for_video(mp_image, mp_ts_ms)
+                            last_face_mono = now_mono
+                            is_drowsy_frame = False
+                            if face_result.face_landmarks:
+                                if calculate_ear(face_result.face_landmarks[0], ref_w, ref_h) < 0.22:
+                                    drowsy_accumulated += face_dt
+                                    is_drowsy_frame = True
+                                    face_status = "DROWSY"
+                                else:
+                                    face_status = "ACTIVE"
+                            else:
+                                face_status = "UNKNOWN"
+                            if not is_drowsy_frame:
+                                drowsy_accumulated = max(0.0, drowsy_accumulated - face_dt * 2.0)
+                        else:
+                            target_bbox = None
+                            bbox_conf = None
+                            smoothed_bbox = None
+                            drowsy_accumulated = 0.0
+                            phone_accumulated = 0.0
+                            face_status = "UNKNOWN"
+                            phone_status = "UNKNOWN"
+                            last_obj_mono = now_mono
+                            last_face_mono = now_mono
 
                 final_state = resolve_final_state(
                     prediction_history,
@@ -2091,14 +2440,20 @@ def main():
                     "focus": live_focus_score,
                     "paused": state["paused"],
                     "cam_reconnecting": cam_reconnecting,
+                    "cam_reconnect_reason": capture_worker.get_reconnect_reason() if cam_reconnecting else "",
                     "slouch_delay": state["slouch_delay"],
                     "drowsy_delay": state["drowsy_delay"],
                     "phone_delay": state["phone_delay"],
                     "slouch_acc": slouch_accumulated,
                     "drowsy_acc": drowsy_accumulated,
                     "phone_acc": phone_accumulated,
+                    "face_status": face_status,
+                    "phone_status": phone_status,
                     "slouch_ratio": current_slouch_ratio,
                     "aws_connected": aws_connected,
+                    "last_aws_ok_mono": last_aws_ok_mono,
+                    "last_udp_ok_mono": last_udp_ok_mono,
+                    "db_error": bool(db_writer is not None and db_writer.has_error),
                     "pub_accepted": publish_accepted,
                     "pub_acked": publish_acked,
                     "batches_pending": historical_batches_pending,
@@ -2179,6 +2534,7 @@ def main():
                 root.destroy()
             except Exception:
                 pass
+        instance_guard.release()
         logger.info("DeskBot HUD shutdown complete.")
 
 

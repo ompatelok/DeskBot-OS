@@ -178,6 +178,179 @@ class TestDbAndStress(unittest.TestCase):
         total_growth_kb = sum(stat.size_diff for stat in diff if stat.size_diff > 0) / 1024.0
         self.assertLess(total_growth_kb, 512.0, f"Unexpected memory growth during HUD render soak: {total_growth_kb:.1f} KB")
 
+    def test_frame_fingerprint_distinguishes_motion_and_static(self):
+        f1 = np.full((120, 160, 3), 50, dtype=np.uint8)
+        f2 = f1.copy()
+        f3 = f1.copy()
+        f3[32, 32, 0] = 200
+        self.assertEqual(hud.compute_frame_fingerprint(f1), hud.compute_frame_fingerprint(f2))
+        self.assertNotEqual(hud.compute_frame_fingerprint(f1), hud.compute_frame_fingerprint(f3))
+        self.assertIsNone(hud.compute_frame_fingerprint(None))
+
+    def test_frozen_frame_triggers_reconnect_and_recovers(self):
+        class LiveMotionCamera:
+            def __init__(self):
+                self._opened = True
+                self._n = 0
+
+            def isOpened(self):
+                return self._opened
+
+            def read(self):
+                self._n += 1
+                time.sleep(0.01)
+                return True, np.full((120, 160, 3), self._n % 250, dtype=np.uint8)
+
+            def release(self):
+                self._opened = False
+
+        class FrozenCamera:
+            def __init__(self):
+                self._opened = True
+                self._frame = np.full((120, 160, 3), 77, dtype=np.uint8)
+
+            def isOpened(self):
+                return self._opened
+
+            def read(self):
+                time.sleep(0.02)
+                return True, self._frame
+
+            def release(self):
+                self._opened = False
+
+        reopened = {"n": 0}
+
+        def opener(idx, w, h):
+            reopened["n"] += 1
+            return LiveMotionCamera()
+
+        worker = hud.LatestFrameCapture(
+            opener=opener,
+            frozen_timeout_sec=0.25,
+            frozen_min_frames=5,
+        )
+        worker.start(initial_cap=FrozenCamera())
+
+        deadline = time.monotonic() + 3.0
+        saw_frozen = False
+        recovered = False
+        last_seq = -1
+        while time.monotonic() < deadline:
+            frame, seq, rec = worker.get_latest(last_seq)
+            if frame is not None:
+                last_seq = seq
+                if saw_frozen and not rec:
+                    recovered = True
+                    break
+            if rec and worker.get_reconnect_reason() == "frozen_frame":
+                saw_frozen = True
+            time.sleep(0.02)
+
+        t0 = time.monotonic()
+        worker.stop(timeout=2.0)
+        self.assertLess(time.monotonic() - t0, 2.0)
+        self.assertTrue(saw_frozen, "Expected frozen frame to trigger reconnect")
+        self.assertGreaterEqual(worker.frozen_triggers, 1)
+        self.assertGreaterEqual(reopened["n"], 1)
+        self.assertTrue(recovered, "Expected capture worker to recover on live camera")
+
+    def test_explicit_resume_reconnect_request(self):
+        reopened = {"n": 0}
+
+        def opener(idx, w, h):
+            reopened["n"] += 1
+            return FakeCamera(fail_after=None)
+
+        worker = hud.LatestFrameCapture(opener=opener)
+        worker.start(initial_cap=FakeCamera(fail_after=None))
+        time.sleep(0.05)
+        worker.request_reconnect("system_resume")
+
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline and reopened["n"] < 1:
+            time.sleep(0.02)
+        worker.stop(timeout=2.0)
+        self.assertGreaterEqual(reopened["n"], 1)
+
+    def test_single_instance_guard_blocks_duplicate_and_allows_bypass(self):
+        if os.name != "nt":
+            self.skipTest("Windows named mutex test")
+        old_env = os.environ.pop(hud.SingleInstanceGuard.BYPASS_ENV, None)
+        name = f"Local\\DeskBot_TestMutex_{os.getpid()}_{time.monotonic_ns()}"
+        g1 = hud.SingleInstanceGuard(name=name)
+        g2 = hud.SingleInstanceGuard(name=name)
+        g_bypass = hud.SingleInstanceGuard(name=name)
+        try:
+            self.assertTrue(g1.acquire())
+            self.assertFalse(g2.acquire())
+            os.environ[hud.SingleInstanceGuard.BYPASS_ENV] = "1"
+            self.assertTrue(g_bypass.acquire())
+            os.environ.pop(hud.SingleInstanceGuard.BYPASS_ENV, None)
+            g1.release()
+            self.assertTrue(g2.acquire())
+        finally:
+            g_bypass.release()
+            g2.release()
+            g1.release()
+            if old_env is not None:
+                os.environ[hud.SingleInstanceGuard.BYPASS_ENV] = old_env
+            else:
+                os.environ.pop(hud.SingleInstanceGuard.BYPASS_ENV, None)
+
+    def test_db_writer_surfaces_errors_and_hud_renders_indicator(self):
+        class BrokenConn:
+            def cursor(self):
+                raise RuntimeError("disk_io_error")
+
+            def commit(self):
+                pass
+
+        writer = hud.AsyncDbWriter(BrokenConn(), threading.Lock(), batch_size=2, flush_interval_sec=0.05)
+        writer.start()
+        writer.enqueue("Om Kasvala", "Good Posture")
+        writer.enqueue("Om Kasvala", "Slouching")
+        writer.flush(timeout=1.5)
+        writer.stop(timeout=1.5)
+
+        self.assertGreater(writer.failed_commits, 0)
+        self.assertIn("disk_io_error", writer.last_error)
+        self.assertTrue(writer.has_error)
+
+        # Confirm HUD renders DB ERROR pill cleanly without throwing
+        renderer = hud.DeskBotHudRenderer()
+        canvas = np.zeros((hud.CAM_H, hud.CANVAS_W, 3), dtype=np.uint8)
+        renderer.render(
+            canvas,
+            {
+                "operator": "Om Kasvala",
+                "bg_mode": "BALANCED",
+                "final_state": "Good Posture",
+                "focus": 90,
+                "paused": False,
+                "cam_reconnecting": False,
+                "slouch_delay": 5,
+                "drowsy_delay": 3,
+                "phone_delay": 10,
+                "slouch_acc": 0.0,
+                "drowsy_acc": 0.0,
+                "phone_acc": 0.0,
+                "face_status": "ACTIVE",
+                "phone_status": "ACTIVE",
+                "slouch_ratio": 0.50,
+                "aws_connected": False,
+                "last_aws_ok_mono": 0.0,
+                "last_udp_ok_mono": time.monotonic(),
+                "db_error": True,
+                "pub_accepted": 0,
+                "pub_acked": 0,
+                "batches_pending": 0,
+                "in_flight_batches": 0,
+                "coalesced": 0,
+                "fps": 30.0,
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

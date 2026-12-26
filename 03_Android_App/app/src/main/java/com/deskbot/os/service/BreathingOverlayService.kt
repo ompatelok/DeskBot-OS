@@ -234,7 +234,15 @@ class BreathingOverlayService : Service(), LifecycleOwner, SavedStateRegistryOwn
             .setContentIntent(pi)
             .build()
 
-        startForeground(FOREGROUND_NOTIF_ID, notif)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                FOREGROUND_NOTIF_ID,
+                notif,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            startForeground(FOREGROUND_NOTIF_ID, notif)
+        }
     }
 
     private fun showOverlay(reason: String, appContextText: String) {

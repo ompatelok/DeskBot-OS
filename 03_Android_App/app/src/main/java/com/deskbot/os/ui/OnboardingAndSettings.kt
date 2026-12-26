@@ -4,11 +4,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.launch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -447,6 +449,103 @@ fun SettingsBottomSheet(
                         selected = themeMode,
                         onSelect = onSelectThemeMode
                     )
+                }
+
+                // 0b. LANGUAGE & OLED SCRIPT MODE (persistent in DataStore, live in listener)
+                run {
+                    val settingsCtx = androidx.compose.ui.platform.LocalContext.current
+                    val langScope = rememberCoroutineScope()
+                    val langMgr = remember(settingsCtx) { com.deskbot.os.data.SettingsManager(settingsCtx) }
+                    var expandLang by remember { mutableStateOf(false) }
+
+                    DotMatrixCard(backgroundColor = DotMatrixColors.Card) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandLang = !expandLang },
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("LANGUAGE & OLED", style = DotMatrixType.SectionTitle)
+                            Text(
+                                text = "${reminderSettings.preferredLanguage} · ${reminderSettings.oledScriptMode.label}",
+                                style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.Accent)
+                            )
+                        }
+                        if (expandLang) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            DotMatrixSegmentedControl(
+                                options = listOf(
+                                    com.deskbot.os.data.OledScriptMode.AUTO_TRANSLITERATE to "AUTO",
+                                    com.deskbot.os.data.OledScriptMode.SENDER_TAG_ONLY to "TAG ONLY",
+                                    com.deskbot.os.data.OledScriptMode.STRICT_ASCII to "ASCII"
+                                ),
+                                selected = reminderSettings.oledScriptMode,
+                                onSelect = { mode ->
+                                    langScope.launch { langMgr.setOledScriptMode(mode) }
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                com.deskbot.os.data.SettingsManager.SUPPORTED_LANGUAGES.forEach { lang ->
+                                    val selected = reminderSettings.preferredLanguage.equals(lang, ignoreCase = true)
+                                    DotMatrixChip(
+                                        text = lang,
+                                        textColor = if (selected) DotMatrixColors.Accent else DotMatrixColors.TextSecondary,
+                                        borderColor = if (selected) DotMatrixColors.Accent else DotMatrixColors.Hairline,
+                                        onClick = {
+                                            langScope.launch { langMgr.setPreferredLanguage(lang) }
+                                        }
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            var customLangInput by remember(reminderSettings.preferredLanguage) {
+                                mutableStateOf(
+                                    if (com.deskbot.os.data.SettingsManager.SUPPORTED_LANGUAGES.any {
+                                            it.equals(reminderSettings.preferredLanguage, ignoreCase = true)
+                                        }
+                                    ) "" else reminderSettings.preferredLanguage
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = customLangInput,
+                                    onValueChange = { if (it.length <= 24) customLangInput = it },
+                                    placeholder = { Text("Custom language (e.g. Odia, Nepali)", style = DotMatrixType.RowMeta) },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = DotMatrixColors.Accent,
+                                        unfocusedBorderColor = DotMatrixColors.Hairline,
+                                        focusedTextColor = DotMatrixColors.TextPrimary,
+                                        unfocusedTextColor = DotMatrixColors.TextPrimary,
+                                        cursorColor = DotMatrixColors.Accent
+                                    )
+                                )
+                                DotMatrixChip(
+                                    text = "SAVE",
+                                    textColor = if (customLangInput.isNotBlank()) DotMatrixColors.Accent else DotMatrixColors.TextSecondary,
+                                    borderColor = if (customLangInput.isNotBlank()) DotMatrixColors.Accent else DotMatrixColors.Hairline,
+                                    onClick = {
+                                        val clean = customLangInput.trim()
+                                        if (clean.isNotEmpty()) {
+                                            langScope.launch { langMgr.setPreferredLanguage(clean) }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // 1. AI DETECTION (expanded first)

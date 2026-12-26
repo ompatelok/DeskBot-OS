@@ -20,7 +20,7 @@ class FirmwareContractSyncTest {
     fun testAsciiSanitizer_stripsEmojisAndNonAscii() {
         val input = "Hey Alex! 👋 🚀 Check this out 😊"
         val sanitized = AsciiSanitizer.sanitizeMessage(input)
-        assertEquals("Hey Alex! Check this out", sanitized)
+        assertEquals("Hey Alex! Check this out :)", sanitized)
         assertTrue(sanitized.all { it.code in 32..126 })
     }
 
@@ -51,7 +51,7 @@ class FirmwareContractSyncTest {
         val sender = "+91 98765 43210"
         val nickname = "Mom ❤️"
         val sanitized = AsciiSanitizer.sanitizeSender(sender, customNickname = nickname)
-        assertEquals("Mom", sanitized)
+        assertEquals("Mom <3", sanitized)
     }
 
     @Test
@@ -708,5 +708,153 @@ class FirmwareContractSyncTest {
         assertEquals(0x3F, glyphU[0])
         assertEquals(0x40, glyphU[2])
         assertEquals(0x3F, glyphU[4])
+    }
+
+    @Test
+    fun notificationPayloadEnforces255ByteUtf8Limit() {
+        val nowMs = 1_800_000_000_000L
+        val worstCase = FirmwareContract.buildNotificationPayload(
+            source = "WhatsAppBiz",
+            sender = "A".repeat(15),
+            msg = "B".repeat(38),
+            eventTimeMs = nowMs - 5_000L,
+            nowMs = nowMs,
+            id = "abcdefghij-99999"
+        )
+        assertNotNull(worstCase)
+        assertTrue(worstCase!!.toByteArray(Charsets.UTF_8).size <= FirmwareContract.MAX_NOTIF_JSON_BYTES)
+
+        val oversized = FirmwareContract.buildNotificationPayload(
+            source = "WhatsApp",
+            sender = "Mom",
+            msg = "X".repeat(260),
+            eventTimeMs = nowMs - 1_000L,
+            nowMs = nowMs
+        )
+        assertNull(oversized)
+    }
+
+    @Test
+    fun safeRegexGuardRejectsReDoSAndAllowsNormalPatterns() {
+        assertTrue(com.deskbot.os.service.NotificationBridgePolicy.isSafeRegexPattern("Mom|Dad"))
+        assertTrue(com.deskbot.os.service.NotificationBridgePolicy.isSafeRegexPattern("^Team\\s+Lead$"))
+        assertFalse(com.deskbot.os.service.NotificationBridgePolicy.isSafeRegexPattern("(a+)+$"))
+        assertFalse(com.deskbot.os.service.NotificationBridgePolicy.isSafeRegexPattern("([a-zA-Z]+)*"))
+        assertFalse(com.deskbot.os.service.NotificationBridgePolicy.isSafeRegexPattern("a".repeat(81)))
+        assertFalse(com.deskbot.os.service.NotificationBridgePolicy.isSafeRegexPattern("[unclosed"))
+    }
+
+    @Test
+    fun quietHoursHandlesHalfOpenSameDayAndOvernightWindows() {
+        val overnight = com.deskbot.os.data.BridgePreferences(
+            quietHoursEnabled = true,
+            quietStartHour = 23,
+            quietEndHour = 7
+        )
+        assertTrue(overnight.isInQuietHours(23))
+        assertTrue(overnight.isInQuietHours(0))
+        assertTrue(overnight.isInQuietHours(6))
+        assertFalse(overnight.isInQuietHours(7))
+        assertFalse(overnight.isInQuietHours(22))
+
+        val sameDay = com.deskbot.os.data.BridgePreferences(
+            quietHoursEnabled = true,
+            quietStartHour = 9,
+            quietEndHour = 17
+        )
+        assertTrue(sameDay.isInQuietHours(9))
+        assertTrue(sameDay.isInQuietHours(16))
+        assertFalse(sameDay.isInQuietHours(17))
+        assertFalse(sameDay.isInQuietHours(8))
+
+        val disabled = overnight.copy(quietHoursEnabled = false)
+        assertFalse(disabled.isInQuietHours(23))
+    }
+
+    @Test
+    fun multilingualOledFormatterAndFallbackStayAsciiAndUnder255Bytes() {
+        val san = com.deskbot.os.util.AsciiSanitizer
+        // Emoji-to-ASCII tag applied BEFORE stripping non-ASCII / truncation
+        assertEquals("Ok [OK]", san.sanitizeMessageWithMode("Ok 👍"))
+        assertEquals("Call [CALL] <3", san.sanitizeMessageWithMode("Call 📞 ❤️"))
+
+        // Auto transliterate path (verified via deterministic mock + real ICU fallback)
+        val gujTranslit = san.sanitizeMessageWithMode(
+            message = "કેમ છો 👍",
+            mode = com.deskbot.os.data.OledScriptMode.AUTO_TRANSLITERATE,
+            preferredLanguage = "Gujarati",
+            transliterator = { s -> s.replace("કેમ છો", "kem cho") }
+        )
+        assertEquals("kem cho [OK]", gujTranslit)
+
+        // Pure-Kotlin fallback transliterates Gujarati/Devanagari when ICU throws or leaves non-ASCII
+        val gujFallback = san.sanitizeMessageWithMode(
+            message = "કેમ છો",
+            mode = com.deskbot.os.data.OledScriptMode.AUTO_TRANSLITERATE,
+            preferredLanguage = "Gujarati",
+            transliterator = { throw RuntimeException("no icu") }
+        )
+        assertEquals("kem chho", gujFallback)
+        assertTrue(gujFallback.all { it.code in 32..126 })
+
+        val hindiFallback = san.sanitizeMessageWithMode(
+            message = "नमस्ते दोस्त",
+            mode = com.deskbot.os.data.OledScriptMode.AUTO_TRANSLITERATE,
+            preferredLanguage = "Hindi",
+            transliterator = { it }
+        )
+        assertEquals("namaste dost", hindiFallback)
+        assertTrue(hindiFallback.all { it.code in 32..126 })
+
+        // Unsupported non-Latin script still falls back to script tag, never generic "New message"
+        val cjkTag = san.sanitizeMessageWithMode(
+            message = "你好",
+            mode = com.deskbot.os.data.OledScriptMode.AUTO_TRANSLITERATE,
+            preferredLanguage = "English",
+            transliterator = { it }
+        )
+        assertEquals("[Regional Msg]", cjkTag)
+
+        // sanitizeMessage() itself uses fallback so MqttManager & OLED Test Sender never lose Gujarati
+        assertEquals("kem chho [OK]", san.sanitizeMessage("કેમ છો 👍"))
+
+        // Sender + Language Tag Only mode across multiple Indic scripts
+        assertEquals("[Hindi Msg]", san.sanitizeMessageWithMode("नमस्ते दोस्त", com.deskbot.os.data.OledScriptMode.SENDER_TAG_ONLY, "Hindi"))
+        assertEquals("[Tamil Msg]", san.sanitizeMessageWithMode("வணக்கம்", com.deskbot.os.data.OledScriptMode.SENDER_TAG_ONLY, "Tamil"))
+        assertEquals("[Punjabi Msg]", san.sanitizeMessageWithMode("ਸਤ ਸ੍ਰੀ ਅਕਾਲ", com.deskbot.os.data.OledScriptMode.SENDER_TAG_ONLY, "Punjabi"))
+        assertEquals("[Bengali Msg]", san.sanitizeMessageWithMode("নমস্কার", com.deskbot.os.data.OledScriptMode.SENDER_TAG_ONLY, "Bengali"))
+
+        // Strict ASCII mode never emits empty string
+        assertEquals("[Non-ASCII Msg]", san.sanitizeMessageWithMode("કેમ છો", com.deskbot.os.data.OledScriptMode.STRICT_ASCII, "Gujarati"))
+
+        // Full serialized JSON payload stays strictly <= 255 UTF-8 bytes
+        val nowMs = 1_800_000_000_000L
+        val payload = FirmwareContract.buildNotificationPayload(
+            source = "WhatsApp",
+            sender = san.sanitizeSenderWithMode("રાજેશ", preferredLanguage = "Gujarati", transliterator = { "Rajesh" }),
+            msg = gujTranslit,
+            eventTimeMs = nowMs - 2_000L,
+            nowMs = nowMs
+        )
+        assertNotNull(payload)
+        assertTrue(payload!!.toByteArray(Charsets.UTF_8).size <= FirmwareContract.MAX_NOTIF_JSON_BYTES)
+    }
+
+    @Test
+    fun offlineQueueExpiryDropsStaleAlertsAndKeepsStateSyncs() {
+        val base = 100_000L
+        // Notifications expire after 90s (monotonic elapsedMs)
+        assertFalse(FirmwareContract.shouldDropExpiredOfflineItem(MqttManager.TOPIC_NOTIF_STREAM, base, base + 90_000L))
+        assertTrue(FirmwareContract.shouldDropExpiredOfflineItem(MqttManager.TOPIC_NOTIF_STREAM, base, base + 90_001L))
+
+        // Transient commands / OTA triggers expire after 120s
+        assertFalse(FirmwareContract.shouldDropExpiredOfflineItem(MqttManager.TOPIC_DEVICE_CMD, base, base + 120_000L))
+        assertTrue(FirmwareContract.shouldDropExpiredOfflineItem(MqttManager.TOPIC_DEVICE_CMD, base, base + 120_001L))
+        assertTrue(FirmwareContract.shouldDropExpiredOfflineItem(MqttManager.TOPIC_OTA_TRIGGER, base, base + 125_000L))
+
+        // Idempotent state syncs survive short disconnects up to 24h
+        assertFalse(FirmwareContract.shouldDropExpiredOfflineItem(MqttManager.TOPIC_TASKS_SYNC, base, base + 600_000L))
+        assertFalse(FirmwareContract.shouldDropExpiredOfflineItem(MqttManager.TOPIC_TIMETABLE_SYNC, base, base + 24L * 3600_000L))
+        assertTrue(FirmwareContract.shouldDropExpiredOfflineItem(MqttManager.TOPIC_TASKS_SYNC, base, base + 24L * 3600_000L + 1L))
     }
 }

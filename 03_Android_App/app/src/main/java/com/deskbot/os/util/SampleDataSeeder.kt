@@ -38,7 +38,8 @@ object SampleDataSeeder {
     }
 
     suspend fun seedOneMonthHistory(context: Context, database: DeskBotDatabase, force: Boolean = false) = withContext(Dispatchers.IO) {
-        if (!BuildConfig.DEBUG && !force) {
+        if (!BuildConfig.DEBUG) {
+            Log.w(TAG, "Refusing to seed sample history in non-DEBUG build (force=$force ignored).")
             return@withContext
         }
         val prefs = context.getSharedPreferences("deskbot_seed_prefs", Context.MODE_PRIVATE)

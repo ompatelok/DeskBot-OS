@@ -51,10 +51,31 @@ data class BridgePreferences(
     val allowWhatsAppBusiness: Boolean = true,
     val forwardedTodayCount: Int = 0,
     val onboardingCompleted: Boolean = false,
-    val activeProfileId: String = "default"
+    val activeProfileId: String = "default",
+    val quietHoursEnabled: Boolean = false,
+    val quietStartHour: Int = 23,
+    val quietEndHour: Int = 7,
+    val lastForwardedMs: Long = 0L
 ) {
     fun isEffectivelyPaused(nowMs: Long = System.currentTimeMillis()): Boolean {
         return pausedUntilMs > nowMs
+    }
+
+    /**
+     * Half-open local quiet window [quietStartHour, quietEndHour).
+     * For overnight wrap (e.g. 23 -> 7): 23:00 is IN, 07:00 is OUT.
+     */
+    fun isInQuietHours(hourOfDay: Int): Boolean {
+        if (!quietHoursEnabled) return false
+        val h = hourOfDay.coerceIn(0, 23)
+        val start = quietStartHour.coerceIn(0, 23)
+        val end = quietEndHour.coerceIn(0, 23)
+        if (start == end) return false
+        return if (start < end) {
+            h in start until end
+        } else {
+            h >= start || h < end
+        }
     }
 
     fun isBridgeActive(nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -76,6 +97,10 @@ class ConsentManager(private val context: Context) {
         val KEY_FORWARDED_TODAY_DATE = stringPreferencesKey("forwarded_today_date")
         val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val KEY_ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
+        val KEY_QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
+        val KEY_QUIET_START_HOUR = intPreferencesKey("quiet_start_hour")
+        val KEY_QUIET_END_HOUR = intPreferencesKey("quiet_end_hour")
+        val KEY_LAST_FORWARDED_MS = longPreferencesKey("last_forwarded_ms")
     }
 
     private fun consentKeyFor(profileId: String) =
@@ -128,7 +153,11 @@ class ConsentManager(private val context: Context) {
             allowWhatsAppBusiness = prefs[KEY_ALLOW_WA_BUSINESS] ?: true,
             forwardedTodayCount = count,
             onboardingCompleted = prefs[KEY_ONBOARDING_COMPLETED] ?: (prefs[KEY_NOTIFICATION_CONSENT] ?: false),
-            activeProfileId = pid
+            activeProfileId = pid,
+            quietHoursEnabled = prefs[KEY_QUIET_HOURS_ENABLED] ?: false,
+            quietStartHour = prefs[KEY_QUIET_START_HOUR] ?: 23,
+            quietEndHour = prefs[KEY_QUIET_END_HOUR] ?: 7,
+            lastForwardedMs = prefs[KEY_LAST_FORWARDED_MS] ?: 0L
         )
     }
 
@@ -225,6 +254,20 @@ class ConsentManager(private val context: Context) {
     suspend fun setOnboardingCompleted(completed: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[KEY_ONBOARDING_COMPLETED] = completed
+        }
+    }
+
+    suspend fun setQuietHours(enabled: Boolean, startHour: Int = 23, endHour: Int = 7) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_QUIET_HOURS_ENABLED] = enabled
+            prefs[KEY_QUIET_START_HOUR] = startHour.coerceIn(0, 23)
+            prefs[KEY_QUIET_END_HOUR] = endHour.coerceIn(0, 23)
+        }
+    }
+
+    suspend fun recordForwardedTimestamp(nowMs: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { prefs ->
+            prefs[KEY_LAST_FORWARDED_MS] = nowMs
         }
     }
 }

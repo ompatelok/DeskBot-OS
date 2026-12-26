@@ -44,6 +44,7 @@ import com.deskbot.os.data.SelectedConversation
 import com.deskbot.os.service.NotificationBridgePolicy
 import com.deskbot.os.util.AsciiSanitizer
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -648,8 +649,104 @@ fun BridgeScreen(
 
         // --- Expandable Tools: OLED Test Sender ---
         var showTestTools by remember { mutableStateOf(false) }
+        var lastTestDispatchStatus by remember { mutableStateOf<String?>(null) }
         val sanitizedTestSender = remember(testSender) { AsciiSanitizer.sanitizeSender(testSender).take(15) }
         val sanitizedTestMsg = remember(testMsg) { AsciiSanitizer.sanitizeMessage(testMsg).take(38) }
+
+        // --- 4 Honest Listener Health States & Local Quiet Hours ---
+        val bridgeContext = androidx.compose.ui.platform.LocalContext.current
+        val bridgeScope = rememberCoroutineScope()
+        val consentManagerLocal = remember(bridgeContext) { com.deskbot.os.data.ConsentManager(bridgeContext) }
+        val isListenerConnected by com.deskbot.os.service.ListenerHealthTracker.isConnected.collectAsState()
+        val lastForwardedLiveMs by com.deskbot.os.service.ListenerHealthTracker.lastForwardedMs.collectAsState()
+        val effectiveLastFwdMs = maxOf(lastForwardedLiveMs, bridgePrefs.lastForwardedMs)
+        val isBatteryUnrestricted = remember(bridgeContext) {
+            try {
+                val pm = bridgeContext.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+                pm?.isIgnoringBatteryOptimizations(bridgeContext.packageName) == true
+            } catch (_: Exception) {
+                false
+            }
+        }
+        val lastForwardedLabel = remember(effectiveLastFwdMs) {
+            if (effectiveLastFwdMs <= 0L) {
+                "NEVER"
+            } else {
+                android.text.format.DateFormat.format("HH:mm:ss", effectiveLastFwdMs).toString()
+            }
+        }
+
+        DotMatrixCard {
+            Text("LISTENER HEALTH", style = DotMatrixType.SectionTitle)
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("ACCESS", style = DotMatrixType.RowMeta)
+                Text(
+                    if (isNotifPermissionGranted) "ENABLED" else "MISSING",
+                    style = DotMatrixType.RowMeta.copy(
+                        color = if (isNotifPermissionGranted) DotMatrixColors.Ok else DotMatrixColors.Bad
+                    )
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("LISTENER", style = DotMatrixType.RowMeta)
+                Text(
+                    if (isListenerConnected) "CONNECTED" else "DISCONNECTED",
+                    style = DotMatrixType.RowMeta.copy(
+                        color = if (isListenerConnected) DotMatrixColors.Ok else DotMatrixColors.Warn
+                    )
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("LAST FORWARDED", style = DotMatrixType.RowMeta)
+                Text(lastForwardedLabel, style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.TextPrimary))
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("BACKGROUND", style = DotMatrixType.RowMeta)
+                Text(
+                    if (isBatteryUnrestricted) "UNRESTRICTED" else "BATTERY OPTIMIZED",
+                    style = DotMatrixType.RowMeta.copy(
+                        color = if (isBatteryUnrestricted) DotMatrixColors.Ok else DotMatrixColors.Warn
+                    )
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("LOCAL QUIET HOURS", style = DotMatrixType.RowMeta)
+                    Text(
+                        "${String.format("%02d:00", bridgePrefs.quietStartHour)} -> ${String.format("%02d:00", bridgePrefs.quietEndHour)} (phone only)",
+                        style = DotMatrixType.RowMeta
+                    )
+                }
+                Switch(
+                    checked = bridgePrefs.quietHoursEnabled,
+                    onCheckedChange = { enabled ->
+                        bridgeScope.launch {
+                            consentManagerLocal.setQuietHours(
+                                enabled = enabled,
+                                startHour = bridgePrefs.quietStartHour,
+                                endHour = bridgePrefs.quietEndHour
+                            )
+                        }
+                    },
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = DotMatrixColors.Accent,
+                        checkedThumbColor = DotMatrixColors.OnAccent,
+                        uncheckedTrackColor = DotMatrixColors.Raised
+                    )
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         DotMatrixCard {
             Row(
@@ -728,6 +825,7 @@ fun BridgeScreen(
                 onClick = {
                     if (sanitizedTestSender.isNotBlank()) {
                         onSendTestAlert(sanitizedTestSender, sanitizedTestMsg)
+                        lastTestDispatchStatus = "PUBLISHED TO BROKER (QoS 0 · not ACKed by DeskBot)"
                     }
                 },
                 enabled = sanitizedTestSender.isNotBlank() && isOnline,
@@ -747,6 +845,13 @@ fun BridgeScreen(
                     style = DotMatrixType.ChipLabel.copy(
                         color = if (!isOnline) DotMatrixColors.TextSecondary else DotMatrixColors.Accent
                     )
+                )
+            }
+            if (lastTestDispatchStatus != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = lastTestDispatchStatus!!,
+                    style = DotMatrixType.RowMeta.copy(color = DotMatrixColors.Warn)
                 )
             }
                 }

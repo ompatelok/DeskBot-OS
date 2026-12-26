@@ -34,7 +34,8 @@ enum class ConnectionState {
 data class PendingMqttMessage(
     val topic: String,
     val payload: String,
-    val qos: AWSIotMqttQos
+    val qos: AWSIotMqttQos,
+    val enqueuedElapsedMs: Long = android.os.SystemClock.elapsedRealtime()
 )
 
 data class DeviceHeartbeat(
@@ -686,12 +687,18 @@ class MqttManager private constructor(context: Context) {
     }
 
     private fun drainOfflineQueue() {
-        if (offlineQueue.isEmpty()) return
-        Log.i(TAG, "Draining ${offlineQueue.size} offline queued messages...")
+        val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+        if (offlineQueue.isNotEmpty()) {
+            Log.i(TAG, "Draining ${offlineQueue.size} offline queued messages...")
+        }
         managerScope.launch {
             while (isBrokerConnected && offlineQueue.isNotEmpty()) {
                 val item = offlineQueue.poll() ?: break
                 _offlineQueueSize.value = offlineQueue.size
+                if (FirmwareContract.shouldDropExpiredOfflineItem(item.topic, item.enqueuedElapsedMs, nowElapsedMs)) {
+                    Log.w(TAG, "Dropping expired offline queued message for ${item.topic}")
+                    continue
+                }
                 try {
                     mqttClient?.publishString(item.payload, item.topic, item.qos)
                     Log.d(TAG, "Drained message to ${item.topic}")
@@ -704,7 +711,7 @@ class MqttManager private constructor(context: Context) {
             }
             _offlineQueueSize.value = offlineQueue.size
 
-            // Flush durable pending operations (e.g., AI delay updates queued offline)
+            // Always flush durable pending operations (e.g., AI delay updates queued offline)
             val pendingDao = database.pendingOperationDao()
             val durableOps = pendingDao.getPendingSync()
             for (op in durableOps) {
@@ -763,8 +770,9 @@ class MqttManager private constructor(context: Context) {
         }
     }
 
+    @Deprecated("Use publishLiveNotification() (QoS 0, anti-backlog). QoS 1 notification queueing is disabled.")
     fun publishNotification(payload: String) {
-        enqueueOrPublish(TOPIC_NOTIF_STREAM, payload, AWSIotMqttQos.QOS1)
+        Log.w(TAG, "[Live Anti-Backlog] Blocked deprecated QoS 1 publishNotification() call (${payload.length} chars). Use publishLiveNotification().")
     }
 
     /**
@@ -1048,6 +1056,7 @@ class MqttManager private constructor(context: Context) {
 object FirmwareContract {
     const val MAX_NOTIF_AGE_S = 90L
     const val LABEL_MAX = 15
+    const val MAX_NOTIF_JSON_BYTES = 255
 
     private val lastRev = AtomicLong(0L)
     private val eventSeq = AtomicLong(0L)
@@ -1073,7 +1082,7 @@ object FirmwareContract {
     fun newEventId(nowSec: Long = System.currentTimeMillis() / 1000L): String =
         nowSec.toString(36) + "-" + eventSeq.incrementAndGet().toString(36)
 
-    /** Returns null when the event is older than 90s at publish time (caller must drop it). */
+    /** Returns null when older than 90s or serialized UTF-8 JSON exceeds 255 bytes (ESP8266 buf[256]). */
     fun buildNotificationPayload(
         source: String,
         sender: String,
@@ -1083,7 +1092,7 @@ object FirmwareContract {
         id: String = newEventId(nowMs / 1000L)
     ): String? {
         if (!isFresh(eventTimeMs, nowMs)) return null
-        return JSONObject().apply {
+        val json = JSONObject().apply {
             put("id", id)
             put("source", source)
             put("sender", sender)
@@ -1091,9 +1100,30 @@ object FirmwareContract {
             put("ts", eventTimeMs / 1000L)
             put("ageS", ageSeconds(eventTimeMs, nowMs))
         }.toString()
+        if (json.toByteArray(Charsets.UTF_8).size > MAX_NOTIF_JSON_BYTES) {
+            return null
+        }
+        return json
     }
 
     fun listenerHeartbeatPayload(): String = JSONObject().apply { put("listener", true) }.toString()
+
+    /**
+     * Monotonic-clock stale-event expiry policy for offline queued MQTT items.
+     * Uses elapsedRealtime() pairs so wall-clock/NTP jumps never drop valid state syncs.
+     */
+    fun shouldDropExpiredOfflineItem(
+        topic: String,
+        enqueuedElapsedMs: Long,
+        nowElapsedMs: Long
+    ): Boolean {
+        val ageMs = (nowElapsedMs - enqueuedElapsedMs).coerceAtLeast(0L)
+        return when (topic) {
+            MqttManager.TOPIC_NOTIF_STREAM -> ageMs > MAX_NOTIF_AGE_S * 1000L
+            MqttManager.TOPIC_DEVICE_CMD, MqttManager.TOPIC_OTA_TRIGGER -> ageMs > 120_000L
+            else -> ageMs > 24L * 60L * 60L * 1000L
+        }
+    }
 }
 
 /** Trimmed, printable-ASCII, 1..15 char display label; falls back when empty. */

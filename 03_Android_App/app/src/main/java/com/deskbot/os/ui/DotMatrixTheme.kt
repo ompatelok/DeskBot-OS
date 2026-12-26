@@ -315,27 +315,12 @@ fun DotLed(
     onlineColor: Color = DotMatrixColors.Accent,
     offlineColor: Color = DotMatrixColors.Warn
 ) {
-    val reducedMotion = rememberReducedMotion()
-    val alpha = if (isOnline && !reducedMotion) {
-        val transition = rememberInfiniteTransition(label = "led_breathe")
-        val animatedAlpha by transition.animateFloat(
-            initialValue = 0.6f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2000, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "led_alpha"
-        )
-        animatedAlpha
-    } else {
-        1.0f
-    }
+    val alpha = 1.0f
 
     Canvas(
         modifier = modifier
             .size(size)
-            .alpha(if (isOnline) alpha else 1f)
+            .alpha(alpha)
     ) {
         val r = this.size.minDimension / 2f
         if (isOnline) {

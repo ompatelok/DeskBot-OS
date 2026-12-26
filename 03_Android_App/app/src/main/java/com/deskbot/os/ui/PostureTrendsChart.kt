@@ -272,10 +272,11 @@ fun PostureTrendsChart(
                 }
 
                 // Tooltip on point tap
+                val tooltipTimeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
                 selectedPointIndex?.let { idx ->
                     if (idx < filteredLogs.size) {
                         val entry = filteredLogs[idx]
-                        val logTime = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(entry.timestamp))
+                        val logTime = tooltipTimeFmt.format(Date(entry.timestamp))
 
                         Box(
                             modifier = Modifier

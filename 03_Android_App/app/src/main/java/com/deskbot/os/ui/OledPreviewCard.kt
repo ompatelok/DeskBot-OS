@@ -1,5 +1,6 @@
 package com.deskbot.os.ui
 
+import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,6 +19,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.deskbot.os.DeskTask
 import com.deskbot.os.data.DeskTimetableEvent
@@ -150,26 +157,18 @@ fun OledPreviewCard(
                 .padding(4.dp)
         ) {
             val matrixAlpha = if (isOnline) 1.0f else 0.40f
+            val backgroundArgb = DotMatrixColors.OledScreenBg.toArgb()
+            val offArgb = Color(0xFF0A0D12).toArgb()
+            val onArgb = DotMatrixColors.OledLitFixed.toArgb()
+
             Crossfade(
                 targetState = screen,
-                animationSpec = tween(300)
+                animationSpec = tween(160),
+                label = "oled_screen_crossfade"
             ) { currentScreen ->
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(matrixAlpha)
-            ) {
                 val cols = 128
                 val rows = 64
-                val cellW = size.width / cols
-                val cellH = size.height / rows
-                val cellSize = minOf(cellW, cellH)
-                val litRatio = 0.80f
-                val pixelSize = cellSize * litRatio
-                val offset = (cellSize - pixelSize) / 2f
-
                 val buffer = BooleanArray(cols * rows)
-
                 when (currentScreen) {
                     OledPreviewScreen.NOTIF -> renderFirmwareNotifFrame(
                         buffer = buffer,
@@ -218,45 +217,76 @@ fun OledPreviewCard(
                     )
                 }
 
-                val unlitColor = Color(0xFF0A0D12)
-                val litColor = DotMatrixColors.OledLitFixed
+                val lastBufferHolder = remember(currentScreen) { arrayOf(BooleanArray(0)) }
+                val frameRevHolder = remember(currentScreen) { mutableIntStateOf(0) }
+                if (!buffer.contentEquals(lastBufferHolder[0])) {
+                    lastBufferHolder[0] = buffer
+                    frameRevHolder.intValue += 1
+                }
+                val frameRevision = frameRevHolder.intValue
 
-                for (y in 0 until rows) {
-                    val py = y * cellSize + offset
-                    for (x in 0 until cols) {
-                        val px = x * cellSize + offset
-                        val isLit = buffer[y * cols + x]
-                        drawRect(
-                            color = if (isLit) litColor else unlitColor,
-                            topLeft = Offset(px, py),
-                            size = androidx.compose.ui.geometry.Size(pixelSize, pixelSize)
-                        )
+                val cachedBitmap = remember(frameRevision, backgroundArgb, offArgb, onArgb) {
+                    val scale = 4
+                    val bw = cols * scale
+                    val bh = rows * scale
+                    val pixels = IntArray(bw * bh) { backgroundArgb }
+                    val src = lastBufferHolder[0]
+                    if (src.size == cols * rows) {
+                        for (y in 0 until rows) {
+                            val baseY = y * scale
+                            val rowOffset = y * cols
+                            for (x in 0 until cols) {
+                                val c = if (src[rowOffset + x]) onArgb else offArgb
+                                val baseX = x * scale
+                                // Crisp 3x3 lit/unlit pixel inside each 4x4 OLED cell
+                                for (dy in 0 until 3) {
+                                    val py = (baseY + dy) * bw
+                                    pixels[py + baseX] = c
+                                    pixels[py + baseX + 1] = c
+                                    pixels[py + baseX + 2] = c
+                                }
+                            }
+                        }
                     }
+                    Bitmap.createBitmap(pixels, bw, bh, Bitmap.Config.ARGB_8888).asImageBitmap()
                 }
 
-                // Optional pixel-matrix grid overlay at character cell boundaries
-                if (showPixelGrid) {
-                    val gridColor = Color(0x1A3A404A)
-                    for (row in 0..rows step 8) {
-                        val y = row * cellSize
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = 1f
-                        )
-                    }
-                    for (col in 0..cols step 6) {
-                        val x = col * cellSize
-                        drawLine(
-                            color = gridColor,
-                            start = Offset(x, 0f),
-                            end = Offset(x, size.height),
-                            strokeWidth = 1f
-                        )
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(matrixAlpha)
+                ) {
+                    drawImage(
+                        image = cachedBitmap,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+                        filterQuality = FilterQuality.None
+                    )
+
+                    // Optional pixel-matrix grid overlay at character cell boundaries
+                    if (showPixelGrid) {
+                        val cellSize = minOf(size.width / cols, size.height / rows)
+                        val gridColor = Color(0x1A3A404A)
+                        for (row in 0..rows step 8) {
+                            val y = row * cellSize
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = 1f
+                            )
+                        }
+                        for (col in 0..cols step 6) {
+                            val x = col * cellSize
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(x, 0f),
+                                end = Offset(x, size.height),
+                                strokeWidth = 1f
+                            )
+                        }
                     }
                 }
-            }
             } // end Crossfade
         }
     }

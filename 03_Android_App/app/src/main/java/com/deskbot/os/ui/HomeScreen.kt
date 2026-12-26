@@ -250,7 +250,10 @@ fun HomeScreen(
                     style = DotMatrixType.TelemetryValue.copy(color = DotMatrixColors.Ok)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("$waterCountToday / 8 today", style = DotMatrixType.RowMeta)
+                Text(
+                    text = if (waterCountToday >= 8) "$waterCountToday TODAY · GOAL MET" else "$waterCountToday / 8 today",
+                    style = DotMatrixType.RowMeta
+                )
                 Spacer(modifier = Modifier.height(10.dp))
                 val waterProgress = (waterCountToday / 8f).coerceIn(0f, 1f)
                 Box(
@@ -361,8 +364,11 @@ fun HomeScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val taskCatLabel = topPendingTask?.category?.let { cat ->
+                                if (cat.equals("ACADEMI", ignoreCase = true)) "ACADEMIC" else cat
+                            } ?: "QUEUE CLEAR"
                             Text(
-                                text = topPendingTask?.category ?: "QUEUE CLEAR",
+                                text = taskCatLabel,
                                 style = DotMatrixType.RowMeta
                             )
                         }

@@ -227,7 +227,8 @@ fun ReportScreen(
                 Text("HYDRATION & WELLNESS", style = DotMatrixType.SectionTitle)
                 Spacer(modifier = Modifier.height(10.dp))
                 ReportBreakdownRow("WATER ACKNOWLEDGED TODAY", "$waterCountToday glasses", DotMatrixColors.Ok)
-                ReportBreakdownRow("CURRENT HYDRATION STREAK", "$hydrationStreak days", DotMatrixColors.Accent)
+                val streakLabel = if (hydrationStreak == 1) "1 day" else "$hydrationStreak days"
+                ReportBreakdownRow("CURRENT HYDRATION STREAK", streakLabel, DotMatrixColors.Accent)
             }
         } else if (selectedTab == ReportTab.SEVEN_DAYS) {
             val recent7 = dailySummaries.take(7).reversed()
@@ -359,13 +360,25 @@ fun ReportScreen(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
+            val breakTimeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
             if (appLimitBreaks.isEmpty()) {
                 Text("No app focus budget limits exceeded.", style = DotMatrixType.RowMeta)
             } else {
-                appLimitBreaks.take(3).forEach { evt ->
+                val groupedBreaks = remember(appLimitBreaks) {
+                    appLimitBreaks
+                        .groupBy { it.appName.uppercase(Locale.getDefault()) }
+                        .map { (name, list) ->
+                            val latest = list.maxByOrNull { it.timestamp } ?: list.first()
+                            Triple(name, list.size, latest.timestamp)
+                        }
+                        .sortedByDescending { it.third }
+                }
+                groupedBreaks.take(5).forEach { (appLabel, count, latestTs) ->
+                    val breakWord = if (count == 1) "break" else "breaks"
+                    val lastTime = if (latestTs > 0L) breakTimeFmt.format(Date(latestTs)) else "--:--"
                     ReportBreakdownRow(
-                        label = evt.appName.uppercase(),
-                        value = "${evt.usageMinutesAtTrigger}m / ${evt.thresholdMinutes}m",
+                        label = "$appLabel · $count $breakWord",
+                        value = "last $lastTime",
                         valueColor = DotMatrixColors.Bad
                     )
                 }
@@ -402,11 +415,12 @@ fun ReportScreen(
 
         // Export Summary Button (Intent.ACTION_SEND text/plain, zero DB writes)
         val context = LocalContext.current
+        val reportExportDateFmt = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
         Button(
             onClick = {
                 val summaryText = buildString {
                     appendLine("=== DeskBot OS · Session Report ===")
-                    appendLine("Generated: ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())}")
+                    appendLine("Generated: ${reportExportDateFmt.format(Date())}")
                     appendLine("Focus Avg Today: ${avgFocusToday}%")
                     appendLine("Hydration: $waterCountToday today · ${hydrationStreak}d streak")
                     appendLine("App Budget Breaks: ${appLimitBreaks.size}")

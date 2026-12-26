@@ -178,7 +178,11 @@ fun DeskScreen(
                             }
                         }
                     } else {
-                        itemsIndexed(tasks, key = { _, t -> "task_${t.id}" }) { idx, task ->
+                        itemsIndexed(
+                            items = tasks,
+                            key = { _, t -> "task_${t.id}" },
+                            contentType = { _, _ -> "task_row" }
+                        ) { idx, task ->
                             val onDevice = idx < 6
                             DotMatrixCard(
                                 modifier = Modifier.clickable {
@@ -218,11 +222,12 @@ fun DeskScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            val displayCat = if (task.category.equals("ACADEMI", ignoreCase = true)) "ACADEMIC" else task.category
                                             Row(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text(text = task.category, style = DotMatrixType.RowMeta)
+                                                Text(text = displayCat, style = DotMatrixType.RowMeta)
                                                 if (onDevice) {
                                                     Text(
                                                         text = "· ON DESKBOT",
@@ -265,7 +270,11 @@ fun DeskScreen(
                         }
                     } else {
                         val enabledIdsOnDevice = timetableEvents.filter { it.isEnabled }.take(10).map { it.id }.toSet()
-                        items(timetableEvents, key = { ev -> "ev_${ev.id}" }) { ev ->
+                        items(
+                            items = timetableEvents,
+                            key = { ev -> "ev_${ev.id}" },
+                            contentType = { "timetable_row" }
+                        ) { ev ->
                             val onDevice = ev.isEnabled && ev.id in enabledIdsOnDevice
                             DotMatrixCard(
                                 modifier = Modifier.clickable {
@@ -346,7 +355,11 @@ fun DeskScreen(
                 } else {
                     (10 - timetableEvents.size).coerceAtLeast(0).coerceAtMost(2)
                 }
-                items(remainingSlots, key = { i -> "ghost_${selectedTab}_$i" }) {
+                items(
+                    count = remainingSlots,
+                    key = { i -> "ghost_${selectedTab}_$i" },
+                    contentType = { "ghost_slot" }
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

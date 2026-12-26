@@ -670,7 +670,7 @@ fun BridgeScreen(
         }
         val lastForwardedLabel = remember(effectiveLastFwdMs) {
             if (effectiveLastFwdMs <= 0L) {
-                "NEVER"
+                "NONE YET"
             } else {
                 android.text.format.DateFormat.format("HH:mm:ss", effectiveLastFwdMs).toString()
             }
@@ -707,7 +707,7 @@ fun BridgeScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("BACKGROUND", style = DotMatrixType.RowMeta)
                 Text(
-                    if (isBatteryUnrestricted) "UNRESTRICTED" else "BATTERY OPTIMIZED",
+                    if (isBatteryUnrestricted) "UNRESTRICTED" else "MAY STOP · FIX",
                     style = DotMatrixType.RowMeta.copy(
                         color = if (isBatteryUnrestricted) DotMatrixColors.Ok else DotMatrixColors.Warn
                     )
@@ -722,7 +722,7 @@ fun BridgeScreen(
                 Column {
                     Text("LOCAL QUIET HOURS", style = DotMatrixType.RowMeta)
                     Text(
-                        "${String.format("%02d:00", bridgePrefs.quietStartHour)} -> ${String.format("%02d:00", bridgePrefs.quietEndHour)} (phone only)",
+                        "QUIET ${String.format("%02d:00", bridgePrefs.quietStartHour)}–${String.format("%02d:00", bridgePrefs.quietEndHour)} · This phone won't forward chats",
                         style = DotMatrixType.RowMeta
                     )
                 }
@@ -825,7 +825,7 @@ fun BridgeScreen(
                 onClick = {
                     if (sanitizedTestSender.isNotBlank()) {
                         onSendTestAlert(sanitizedTestSender, sanitizedTestMsg)
-                        lastTestDispatchStatus = "PUBLISHED TO BROKER (QoS 0 · not ACKed by DeskBot)"
+                        lastTestDispatchStatus = "SENT TO CLOUD · DeskBot receipt not confirmed"
                     }
                 },
                 enabled = sanitizedTestSender.isNotBlank() && isOnline,
@@ -948,12 +948,16 @@ fun BridgeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 520.dp)
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("ALLOWED CHATS (${activeRules.size})", style = DotMatrixType.SectionTitle)
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(activeRules, key = { it.id }) { rule ->
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    items(activeRules, key = { it.id }, contentType = { "allowed_rule" }) { rule ->
                         AllowedChatRow(
                             rule = rule,
                             onToggleEnabled = { enabled -> onToggleRuleEnabled(rule.id, enabled) },
@@ -985,12 +989,16 @@ fun BridgeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 520.dp)
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("NEW CHATS INBOX (${discoveredChats.size})", style = DotMatrixType.SectionTitle)
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(discoveredChats, key = { it.conversationTitle }) { chat ->
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    items(discoveredChats, key = { it.conversationTitle }, contentType = { "discovered_chat" }) { chat ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1054,12 +1062,16 @@ fun BridgeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 520.dp)
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("NICKNAMES & MUTED CHATS", style = DotMatrixType.SectionTitle)
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(rules, key = { it.id }) { rule ->
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp)
+                ) {
+                    items(rules, key = { it.id }, contentType = { "nickname_rule" }) { rule ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1166,12 +1178,15 @@ private fun AllowedChatRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
+            val onDeskLabel = remember(rule.conversationTitle, rule.customNickname) {
+                AsciiSanitizer.sanitizeSender(rule.conversationTitle, rule.customNickname)
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = rule.customNickname?.takeIf { it.isNotBlank() } ?: rule.conversationTitle,
+                    text = rule.conversationTitle,
                     style = DotMatrixType.RowTitle.copy(
                         color = if (rule.isEnabled) DotMatrixColors.TextPrimary else DotMatrixColors.TextSecondary
                     ),
@@ -1186,9 +1201,9 @@ private fun AllowedChatRow(
                     )
                 )
             }
-            if (!rule.customNickname.isNullOrBlank()) {
+            if (!rule.customNickname.isNullOrBlank() || onDeskLabel != rule.conversationTitle) {
                 Text(
-                    text = rule.conversationTitle,
+                    text = "On DeskBot: $onDeskLabel",
                     style = DotMatrixType.RowMeta,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

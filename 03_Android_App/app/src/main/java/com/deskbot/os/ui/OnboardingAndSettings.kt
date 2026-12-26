@@ -485,6 +485,16 @@ fun SettingsBottomSheet(
                                     langScope.launch { langMgr.setOledScriptMode(mode) }
                                 }
                             )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            val modeHint = when (reminderSettings.oledScriptMode) {
+                                com.deskbot.os.data.OledScriptMode.AUTO_TRANSLITERATE ->
+                                    "Converts Gujarati, Hindi & other scripts to readable ASCII."
+                                com.deskbot.os.data.OledScriptMode.SENDER_TAG_ONLY ->
+                                    "Shows sender name + [Language Msg] tag for non-Latin text."
+                                com.deskbot.os.data.OledScriptMode.STRICT_ASCII ->
+                                    "Shows plain ASCII only; replaces other scripts with a tag."
+                            }
+                            Text(modeHint, style = DotMatrixType.RowMeta)
                             Spacer(modifier = Modifier.height(10.dp))
                             Row(
                                 modifier = Modifier

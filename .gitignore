@@ -42,3 +42,7 @@ verify_repo_security.py
 audit_screenshots/
 v2_screenshots/
 .agents/
+
+01_AI_Engine/logs/
+02_Hardware_Firmware/DeskBot_Final/PCB_KiCad/*-backups/
+02_Hardware_Firmware/DeskBot_Final/PCB_KiCad/*.lck

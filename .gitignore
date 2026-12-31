@@ -46,3 +46,7 @@ v2_screenshots/
 01_AI_Engine/logs/
 02_Hardware_Firmware/DeskBot_Final/PCB_KiCad/*-backups/
 02_Hardware_Firmware/DeskBot_Final/PCB_KiCad/*.lck
+
+**/.history/
+**/*.lck
+**/*-backups/
